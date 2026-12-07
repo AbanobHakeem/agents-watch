@@ -518,6 +518,12 @@ function connect() {
     const event = JSON.parse(e.data);
     if (event.agentId === selectedId) addToFeed(event);
   });
+  source.addEventListener('models', (e) => {
+    const models = JSON.parse(e.data);
+    const line = document.getElementById('models');
+    line.hidden = !models.length;
+    line.textContent = `Local models loaded: ${models.join(', ')}`;
+  });
   source.addEventListener('approvals', (e) => {
     const next = JSON.parse(e.data);
     for (const r of next) {

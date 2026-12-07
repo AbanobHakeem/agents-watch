@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { ClaudeAdapter } from './adapters/claude.ts';
 import { CodexAdapter } from './adapters/codex.ts';
+import { LocalProxy } from './adapters/local.ts';
 import { Approvals } from './core/approvals.ts';
 import { linkByProcessTree } from './core/hierarchy.ts';
 import { withdrawAnswered } from './core/hook-handler.ts';
@@ -64,6 +65,16 @@ try {
   console.log(`Claude approvals: unknown (${(err as Error).message})\n`);
 }
 
+// Agents that use a local model point at this proxy instead of the model server.
+const modelUrl = process.env.AW_MODEL_URL ?? 'http://127.0.0.1:11434'; // Ollama's default
+const local = new LocalProxy(store, modelUrl);
+try {
+  const address = await local.start(Number(process.env.AW_PROXY_PORT ?? 7318));
+  console.log(`Local models: point an agent at ${address} instead of ${modelUrl}\n`);
+} catch (err) {
+  console.log(`Local-model proxy is off: ${(err as Error).message}\n`);
+}
+
 const shutdown = async () => {
   scanner.stop();
   terminals.stopAll(); // they live in this process and cannot outlast it
@@ -72,6 +83,7 @@ const shutdown = async () => {
   await new Promise((resolve) => setImmediate(resolve));
   await claude.stop();
   await codex.stop();
+  await local.stop();
   await server.close();
   process.exit(0);
 };

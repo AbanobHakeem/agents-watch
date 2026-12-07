@@ -330,6 +330,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const write = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
     write('snapshot', store.list());
     write('approvals', approvals.list());
+    write('models', store.models);
+    const onModels = (m: string[]) => write('models', m);
+    store.on('models', onModels);
     watchers++;
     const onApprovals = () => write('approvals', approvals.list());
     approvals.on('change', onApprovals);
@@ -347,6 +350,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       store.off('agent', onAgent);
       store.off('removed', onRemoved);
       store.off('event', onEvent);
+      store.off('models', onModels);
       approvals.off('change', onApprovals);
       // With no page open, hand Claude's questions back to Claude.
       if (--watchers === 0) approvals.withdrawWhere((a) => !a.terminalId);

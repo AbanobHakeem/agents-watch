@@ -15,6 +15,7 @@ export interface StoreEvents {
   agent: [Agent];
   removed: [string];
   event: [AgentEvent];
+  models: [string[]];
 }
 
 /** In-memory state. Rebuilt from the agents' own files on every start. */
@@ -22,6 +23,8 @@ export class Store extends EventEmitter<StoreEvents> {
   private agents = new Map<string, Agent>();
   private events = new Map<string, AgentEvent[]>();
   private plans = new Map<string, Plan>();
+  /** Models a local model server has loaded. */
+  models: string[] = [];
   /** What we know from outside the agent's own files, kept across adapter updates. */
   private notes = new Map<string, Notes>();
 
@@ -35,6 +38,12 @@ export class Store extends EventEmitter<StoreEvents> {
 
   eventsFor(id: string): AgentEvent[] {
     return this.events.get(id) ?? [];
+  }
+
+  setModels(models: string[]): void {
+    if (models.join('\n') === this.models.join('\n')) return;
+    this.models = models;
+    this.emit('models', models);
   }
 
   planFor(id: string): Plan | undefined {

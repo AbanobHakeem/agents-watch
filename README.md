@@ -5,7 +5,7 @@ One live view of every AI agent you are running: what each one is doing, how the
 - **Across vendors at once:** Claude Code, Codex, Antigravity and local models.
 - **Cross-platform:** Linux, Windows and macOS, with the phone as a remote control.
 
-**Status: phase 6 (part) of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. The desktop window and tray icon are not built yet.
+**Status: phase 7 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. Local models show up through a small proxy. The desktop window and tray icon (phase 6) are not built yet.
 
 How a parent is found:
 
@@ -77,6 +77,22 @@ Approvals are only accepted from the page, not with the token on disk. Still, an
 
 - **Plan tab:** Claude Code plans (from `~/.claude/plans`) and Codex checklists. Codex goals show above the activity feed.
 - **Notifications:** turn them on with the button in the header. While you are looking elsewhere, it tells you when an agent needs a decision, asks a question or finishes its turn. They need the page to stay open, and leave out commands and prompts.
+
+## Local models
+
+A model server sees requests, not agents, so point your agent at AgentWatch's proxy instead of the model. It forwards everything unchanged and shows the conversation on the page.
+
+```sh
+npm start                                            # proxies to Ollama on port 11434
+AW_MODEL_URL=http://127.0.0.1:8080 npm start         # or another server, e.g. llama.cpp
+```
+
+Then give the agent `http://127.0.0.1:7318` as its server (`http://127.0.0.1:7318/v1` for OpenAI-compatible tools). `AW_PROXY_PORT` changes the port.
+
+- Understands `/v1/chat/completions` and Ollama's `/api/chat`; every other path is passed through unrecorded.
+- Requests carry no session id, so a conversation is recognised by how it begins. Send an `x-agentwatch-agent: <name>` header to name an agent yourself.
+- These agents are view-only: they cannot be messaged or stopped from the page.
+- Conversations are kept in memory only.
 
 ```sh
 npm test           # unit and end-to-end tests
