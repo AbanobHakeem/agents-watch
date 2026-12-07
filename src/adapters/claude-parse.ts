@@ -75,7 +75,8 @@ export function describeToolCall(name: string, input: Record<string, unknown> = 
   const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');
   switch (name) {
     case 'Bash':
-      return oneLine(`Bash: ${str('command')}`);
+    case 'PowerShell':
+      return oneLine(`${name}: ${str('command')}`);
     case 'Read':
     case 'Write':
     case 'Edit':

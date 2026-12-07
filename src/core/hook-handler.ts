@@ -1,7 +1,7 @@
 // Answers Claude Code's two hooks. An empty answer always means "carry on as you normally would".
 
 import type { Approvals } from './approvals.ts';
-import { evaluate, type Rule } from './rules.ts';
+import { evaluate, isShell, type Rule } from './rules.ts';
 import type { Store } from './store.ts';
 
 const HOLD_MS = 9 * 60_000; // a little less than the hook's own timeout
@@ -23,13 +23,13 @@ export function describeRequest(tool: string, input: Record<string, unknown>) {
   const command = typeof input.command === 'string' ? input.command : undefined;
   const plan = tool === PLAN_TOOL && typeof input.plan === 'string' ? input.plan : undefined;
   const gate: 'plan' | 'merge' | undefined =
-    tool === PLAN_TOOL ? 'plan' : tool === 'Bash' && command && MERGE_COMMAND.test(command) ? 'merge' : undefined;
+    tool === PLAN_TOOL ? 'plan' : isShell(tool) && command && MERGE_COMMAND.test(command) ? 'merge' : undefined;
   const target = input.file_path ?? input.notebook_path ?? input.url;
   const summary =
     gate === 'plan' ? 'start building. Plan ready, approve?' :
     gate === 'merge' ? 'merge a pull request. PR green and reviewed?' :
-    tool === 'Bash' ? 'run a command' : typeof target === 'string' ? `use ${tool} on ${target}` : `use ${tool}`;
-  const full = plan ?? (tool === 'Bash' && command !== undefined ? command : JSON.stringify(input, null, 2));
+    isShell(tool) ? 'run a command' : typeof target === 'string' ? `use ${tool} on ${target}` : `use ${tool}`;
+  const full = plan ?? (isShell(tool) && command !== undefined ? command : JSON.stringify(input, null, 2));
   const shown = full.length > MAX_DETAIL ? `${full.slice(0, MAX_DETAIL)}\n…[too long to show here]` : full;
   // Never offer to approve something that cannot be shown in full.
   // A plan that did not arrive cannot be read, so it cannot be approved here either.

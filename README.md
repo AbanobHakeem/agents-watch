@@ -5,7 +5,7 @@ One live view of every AI agent you are running: what each one is doing, how the
 - **Across vendors at once:** Claude Code, Codex, Antigravity and local models.
 - **Cross-platform:** Linux, Windows and macOS, with the phone as a remote control.
 
-**Status: phase 8 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. Local models show up through a small proxy. Each branch is tracked as a task with a pipeline stage and an estimated cost. The desktop window and tray icon (phase 6) are not built yet.
+**Status: phase 9 (in part) of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. Local models show up through a small proxy. Each branch is tracked as a task with a pipeline stage and an estimated cost. The desktop window and tray icon (phase 6) are not built yet. It installs as a package, but has only been run on Linux.
 
 How a parent is found:
 
@@ -25,12 +25,37 @@ npm start
 
 Open the link it prints. The link contains a random access token made at start; the service only listens on `127.0.0.1` and refuses requests without that token. Anyone who has the link can type into the agents it started, so do not share it. The page can only start Claude Code and Codex; starting other commands needs the token in `~/.agentwatch/service.json`, which only your user can read.
 
+## Install it
+
+To use it without the source folder, build a package and install that:
+
+```sh
+npm install
+npm pack                                   # makes agentwatch-0.1.0.tgz
+npm install -g ./agentwatch-0.1.0.tgz
+aw start
+```
+
+The `.tgz` file can be copied to another computer with Node.js and installed there with the same command. Run `aw hooks uninstall` before removing the package, so Claude Code is not left pointing at a file that is gone.
+
+## Windows and macOS
+
+Neither has been tried on a real machine yet. After installing, run:
+
+```sh
+aw doctor
+```
+
+It checks the process list and the terminal, and shows which agent folders it found. It prints counts and locations, with your home folder shown as `~`, so it is safe to paste into a bug report.
+
+On Windows, agents running inside WSL are not seen from Windows: run AgentWatch inside WSL for those.
+
 ## Control an agent
 
 Start it from the page with **+ New agent**, or from your own terminal:
 
 ```sh
-npm link          # once, to get the `aw` command
+npm link          # once, to get the `aw` command (not needed if you installed the package)
 cd my-project
 aw run claude     # or: aw run codex, aw run --role reviewer claude
 ```
@@ -72,6 +97,8 @@ Claude carries on as it normally would whenever AgentWatch is closed, no page is
 The defaults are written to `rules.json` the first time AgentWatch runs. If yours is from an earlier version, delete it to get the current ones, or add the new lines by hand.
 
 **Codex** needs no setup for agents started through AgentWatch: its approval question is read from the terminal and shown the same way. The rules above do not apply to Codex.
+
+On Windows, Claude Code also runs commands through a PowerShell tool. `ask` and `deny` rules written for `Bash` cover it too; `allow` rules do not, unless they name `PowerShell`.
 
 Approvals are only accepted from the page, not with the token on disk. Still, an agent runs as your user: this is a convenience and a guard against mistakes, not protection against a hostile agent.
 

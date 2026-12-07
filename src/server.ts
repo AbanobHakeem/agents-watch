@@ -8,7 +8,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Approvals } from './core/approvals.ts';
 import { handleHook } from './core/hook-handler.ts';
 import { STAGES, type Stage } from './core/roles.ts';
@@ -20,7 +23,10 @@ import type { Agent } from './core/types.ts';
 import { sign, signatureMatches } from './platform/hook-signature.ts';
 
 const WEB_DIR = new URL('../web/', import.meta.url);
-const MODULES = '../node_modules/';
+// Looked up the way Node does it: an installed package may keep its dependencies beside itself.
+const packages = createRequire(import.meta.url);
+const vendor = (name: string, file: string) =>
+  pathToFileURL(path.join(path.dirname(packages.resolve(`${name}/package.json`)), file)).href;
 /** Agents the page offers under "New agent". */
 const PRESETS = ['claude', 'codex'];
 const MAX_BODY = 64 * 1024;
@@ -33,9 +39,9 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/notify.js': { file: 'notify.js', type: 'text/javascript; charset=utf-8' },
   '/terminal.js': { file: 'terminal.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
-  '/vendor/xterm.js': { file: `${MODULES}@xterm/xterm/lib/xterm.js`, type: 'text/javascript; charset=utf-8' },
-  '/vendor/xterm.css': { file: `${MODULES}@xterm/xterm/css/xterm.css`, type: 'text/css; charset=utf-8' },
-  '/vendor/addon-fit.js': { file: `${MODULES}@xterm/addon-fit/lib/addon-fit.js`, type: 'text/javascript; charset=utf-8' },
+  '/vendor/xterm.js': { file: vendor('@xterm/xterm', 'lib/xterm.js'), type: 'text/javascript; charset=utf-8' },
+  '/vendor/xterm.css': { file: vendor('@xterm/xterm', 'css/xterm.css'), type: 'text/css; charset=utf-8' },
+  '/vendor/addon-fit.js': { file: vendor('@xterm/addon-fit', 'lib/addon-fit.js'), type: 'text/javascript; charset=utf-8' },
 };
 
 const SECURITY_HEADERS = {

@@ -6,7 +6,7 @@
   "private": true,
   "type": "module",
   "bin": {
-    "aw": "src/cli.ts"
+    "aw": "bin/aw.js"
   },
   "engines": {
     "node": ">=22.18"
@@ -15,7 +15,9 @@
     "start": "node src/main.ts",
     "dev": "node --watch src/main.ts",
     "typecheck": "tsc",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -28,5 +30,10 @@
   "devDependencies": {
     "@types/node": "^22.20.7",
     "typescript": "^7.0.2"
-  }
+  },
+  "files": [
+    "bin",
+    "dist",
+    "web"
+  ]
 }

@@ -8,7 +8,11 @@ import { readServiceFile, type ServiceFile } from './platform/runtime.ts';
 
 const DETACH = '\x1d'; // Ctrl+]
 
+const NOT_RUNNING = 'AgentWatch is not running. Start it with: aw start';
+
 const USAGE = `Usage:
+  aw start                                 run AgentWatch and print the link to its page
+  aw doctor                                check what works on this computer
   aw run [--role <name>] [--function <name>] [--parent <agent id>] <command> [arguments...]
   aw ls
   aw attach <terminal id>
@@ -39,7 +43,7 @@ function request(service: ServiceFile, method: string, pathname: string, body?: 
         else resolve(data);
       });
     });
-    req.on('error', () => reject(new Error('AgentWatch is not running. Start it with: npm start')));
+    req.on('error', () => reject(new Error(NOT_RUNNING)));
     req.end(body === undefined ? undefined : JSON.stringify(body));
   });
 }
@@ -125,7 +129,10 @@ async function main(argv: string[]): Promise<void> {
   const [verb, ...rest] = argv;
   if (!verb || verb === '--help' || verb === '-h') return console.log(USAGE);
   if (verb === 'hooks') return hooks(rest[0]);
-  const service = readServiceFile() ?? fail('AgentWatch is not running. Start it with: npm start');
+  // Loaded only when asked for: starting the service is a side effect of loading it.
+  if (verb === 'start') return void (await import('./main.ts'));
+  if (verb === 'doctor') return (await import('./doctor.ts')).doctor();
+  const service = readServiceFile() ?? fail(NOT_RUNNING);
 
   if (verb === 'ls') {
     const list = await request(service, 'GET', '/api/terminals');

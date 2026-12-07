@@ -5,7 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentPaths } from './paths.ts';
 
-export const HOOK_SCRIPT = fileURLToPath(new URL('../hook.ts', import.meta.url));
+// TypeScript in a source checkout, compiled JavaScript in an installed package.
+const SCRIPT = import.meta.url.endsWith('.ts') ? '../hook.ts' : '../hook.js';
+export const HOOK_SCRIPT = fileURLToPath(new URL(SCRIPT, import.meta.url));
 
 const ENTRIES = [
   { event: 'PreToolUse', timeout: 10 },
@@ -17,7 +19,11 @@ export function settingsFile(): string {
   return path.join(agentPaths().claude.root, 'settings.json');
 }
 
-const isOurs = (handler: any) => /[\\/]src[\\/]hook\.ts$/.test(String(handler?.args?.[0] ?? ''));
+const OURS = /[\\/](src[\\/]hook\.ts|agentwatch[\\/]dist[\\/]hook\.js)$/;
+const isOurs = (handler: any) => {
+  const script = String(handler?.args?.[0] ?? '');
+  return script === HOOK_SCRIPT || OURS.test(script);
+};
 
 function read(file: string): any {
   let text: string;

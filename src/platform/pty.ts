@@ -65,6 +65,19 @@ export function findOnWindows(command: string, env: Record<string, string | unde
   throw new Error(`command not found: ${command}`);
 }
 
+/** Where a command would be found, or undefined. */
+export function findOnPath(command: string): string | undefined {
+  if (process.platform === 'win32') {
+    try {
+      return findOnWindows(command, process.env);
+    } catch {
+      return undefined;
+    }
+  }
+  const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  return dirs.map((dir) => path.join(dir, command)).find((file) => fs.existsSync(file));
+}
+
 /** npm installs tools as .cmd files, which only cmd.exe can run, and cmd.exe reinterprets arguments. */
 function resolveSpawn(command: string, args: string[]): [string, string[]] {
   if (process.platform !== 'win32') return [command, args];

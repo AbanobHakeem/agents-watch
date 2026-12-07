@@ -25,3 +25,10 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # Install the package the way a user would, then check it runs.
+      - name: Install the packed package
+        shell: bash
+        run: |
+          npm pack
+          npm install -g ./agentwatch-*.tgz
+          aw doctor

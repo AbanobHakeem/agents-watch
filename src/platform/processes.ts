@@ -21,9 +21,13 @@ const KNOWN_AGENTS: Array<[RegExp, Source]> = [
   [/^(ollama|llama-server)$/, 'local'],
 ];
 
+/** Claude Code installed through npm can show up as plain Node running its package. */
+const CLAUDE_PACKAGE = /@anthropic-ai[\\/]claude-code[\\/]/;
+
 /** Which agent tool a process belongs to, if any. Works for "codex" and "codex.exe" alike. */
-export function agentSourceOf(proc: Pick<ProcessInfo, 'name'>): Source | undefined {
+export function agentSourceOf(proc: Pick<ProcessInfo, 'name'> & { command?: string }): Source | undefined {
   const name = proc.name.toLowerCase().replace(/\.exe$/, '');
+  if (name === 'node' && CLAUDE_PACKAGE.test(proc.command ?? '')) return 'claude';
   return KNOWN_AGENTS.find(([pattern]) => pattern.test(name))?.[1];
 }
 
