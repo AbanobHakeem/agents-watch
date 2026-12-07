@@ -27,8 +27,8 @@ Claude Code in one terminal, Codex in another, an Antigravity window, a local mo
 Needs Node.js 22.18 or newer. On Linux, installing also needs Python, `make` and a C++ compiler, to build the terminal library.
 
 ```sh
-git clone https://github.com/AbanobHakeem/ai-side.git
-cd ai-side
+git clone https://github.com/AbanobHakeem/agents-watch.git
+cd agents-watch
 npm install
 npm start
 ```
