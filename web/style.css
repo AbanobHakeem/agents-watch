@@ -196,6 +196,23 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 dialog label { display: block; margin: 12px 0 0; }
 
+#requests:not(:empty) { padding: 12px 20px 0; display: grid; gap: 10px; }
+.request { border: 1px solid var(--waiting); border-radius: 8px; padding: 10px 14px; }
+.request h3 { margin: 0 0 6px; font-size: 13px; }
+.request pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0 0 8px;
+  padding: 8px;
+  background: var(--row-hover);
+  border-radius: 6px;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.request button.allow:not(:disabled) { border-color: var(--running); color: var(--running); font-weight: 600; }
+.request p:empty { display: none; }
+
 @media (max-width: 900px) {
   main { flex-direction: column; }
   #list, #detail { width: 100%; }

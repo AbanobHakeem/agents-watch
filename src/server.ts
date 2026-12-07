@@ -9,15 +9,20 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Approvals } from './core/approvals.ts';
+import { handleHook } from './core/hook-handler.ts';
+import { DEFAULT_RULES, type Rule } from './core/rules.ts';
 import type { Store } from './core/store.ts';
 import type { Terminal, Terminals } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
+import { sign, signatureMatches } from './platform/hook-signature.ts';
 
 const WEB_DIR = new URL('../web/', import.meta.url);
 const MODULES = '../node_modules/';
 /** Agents the page offers under "New agent". */
 const PRESETS = ['claude', 'codex'];
 const MAX_BODY = 64 * 1024;
+const MAX_HOOK_BODY = 1024 * 1024;
 const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
@@ -47,6 +52,8 @@ export interface ServerOptions {
   adminToken?: string;
   /** Without it the service only watches. */
   terminals?: Terminals;
+  approvals?: Approvals;
+  rules?: () => Rule[];
   /** Stop an agent AgentWatch did not start. Returns false when it cannot. */
   stopExternal?: (agent: Agent) => boolean;
 }
@@ -80,6 +87,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const { store, terminals } = opts;
   let allowedHosts = new Set<string>();
   const attached = new WeakSet<Terminal>();
+  const approvals = opts.approvals ?? new Approvals();
+  const rules = opts.rules ?? (() => DEFAULT_RULES);
+  /** Pages currently open. */
+  let watchers = 0;
 
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json' });
@@ -111,6 +122,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
 
       if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' });
+
+      // The hook proves it knows the token by signing, so it has its own check.
+      if (url.pathname === '/api/hook' && req.method === 'POST') return await hook(req, res);
 
       // EventSource cannot set headers, so reading may also take the token from the query string.
       const bearer = req.headers.authorization?.replace(/^Bearer /, '');
@@ -156,17 +170,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     exitCode: t.exitCode,
   });
 
-  async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  async function readText(req: http.IncomingMessage, limit: number): Promise<string> {
     if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415, 'send JSON');
     let size = 0;
     const chunks: Buffer[] = [];
     for await (const chunk of req) {
       size += (chunk as Buffer).length;
-      if (size > MAX_BODY) throw new HttpError(413, 'request too large');
+      if (size > limit) throw new HttpError(413, 'request too large');
       chunks.push(chunk as Buffer);
     }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+
+  function parseObject(text: string): Record<string, unknown> {
     try {
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      const body = JSON.parse(text || '{}');
       if (body && typeof body === 'object') return body;
     } catch {
       // Fall through.
@@ -174,9 +192,35 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     throw new HttpError(400, 'not valid JSON');
   }
 
+  async function hook(req: http.IncomingMessage, res: http.ServerResponse) {
+    const text = await readText(req, MAX_HOOK_BODY);
+    const nonce = String(req.headers['x-aw-nonce'] ?? '');
+    if (!signatureMatches(req.headers['x-aw-signature'], sign(adminToken, 'request', nonce, text))) {
+      return send(res, 401, { error: 'bad signature' });
+    }
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const answer = await handleHook(parseObject(text), { approvals, rules, watching: () => watchers > 0 }, gone.signal);
+    if (res.destroyed) return;
+    const reply = answer ? JSON.stringify(answer) : '';
+    res.writeHead(200, { ...SECURITY_HEADERS, 'x-aw-signature': sign(adminToken, 'reply', nonce, reply) });
+    res.end(reply);
+  }
+
   async function act(req: http.IncomingMessage, res: http.ServerResponse, pathname: string, admin: boolean) {
+    const body = parseObject(await readText(req, MAX_BODY));
+
+    const answered = pathname.match(/^\/api\/approvals\/([0-9a-f]+)$/);
+    if (answered) {
+      // Only the page's token: the token on disk is readable by the very agents being approved.
+      if (admin) return send(res, 403, { error: 'answer from the AgentWatch page' });
+      const { decision } = body;
+      if (decision !== 'allow' && decision !== 'deny') return send(res, 400, { error: 'decision must be allow or deny' });
+      if (!approvals.decide(answered[1]!, decision)) return send(res, 409, { error: 'that request is no longer open' });
+      return send(res, 200, {});
+    }
+
     if (!terminals) return send(res, 404, { error: 'not found' });
-    const body = await readBody(req);
     const text = (key: string) => (typeof body[key] === 'string' ? (body[key] as string) : undefined);
     const size = (key: string) => (Number.isFinite(body[key]) ? (body[key] as number) : undefined);
 
@@ -235,7 +279,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return send(res, 200, {});
     }
     // Typing into a question would answer it, possibly approving something by accident.
-    if (agent.blocked) return send(res, 409, { error: 'it is asking a question: answer it in the terminal' });
+    if (agent.blocked || live.prompt || approvals.has(agent.id)) return send(res, 409, { error: 'it is asking a question: answer it in the terminal' });
     if (agent.id.startsWith('term:') && (agent.source === 'claude' || agent.source === 'codex')) {
       return send(res, 409, { error: 'no session yet: type in the terminal first' });
     }
@@ -273,6 +317,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
     const write = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
     write('snapshot', store.list());
+    write('approvals', approvals.list());
+    watchers++;
+    const onApprovals = () => write('approvals', approvals.list());
+    approvals.on('change', onApprovals);
 
     const onAgent = (a: unknown) => write('agent', a);
     const onRemoved = (id: string) => write('removed', { id });
@@ -287,6 +335,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       store.off('agent', onAgent);
       store.off('removed', onRemoved);
       store.off('event', onEvent);
+      approvals.off('change', onApprovals);
+      // With no page open, hand Claude's questions back to Claude.
+      if (--watchers === 0) approvals.withdrawWhere((a) => !a.terminalId);
     });
   }
 

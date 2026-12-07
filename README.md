@@ -5,7 +5,7 @@ One live view of every AI agent you are running: what each one is doing, how the
 - **Across vendors at once:** Claude Code, Codex, Antigravity and local models.
 - **Cross-platform:** Linux, Windows and macOS, with the phone as a remote control.
 
-**Status: phase 4 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped.
+**Status: phase 5 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do.
 
 How a parent is found:
 
@@ -43,7 +43,35 @@ You use it as usual, and it also appears on the page with its live terminal. Ctr
 | Claude Code started elsewhere | no | yes, by ending its process |
 | Anything else started elsewhere | no | no |
 
-The message box is locked while Claude is asking a question, so a message cannot answer a permission prompt by accident. **Codex does not report that state:** look at its terminal before sending.
+The message box is locked while an agent is asking a question, so a message cannot answer a permission prompt by accident. For Codex this depends on recognising its question: when in doubt, look at its terminal.
+
+## Approve and deny
+
+```sh
+aw hooks install     # once; `aw hooks uninstall` removes it
+```
+
+This adds two hooks to `~/.claude/settings.json` (the previous file is kept beside it). It applies to **every** Claude Code session on the machine, including ones in VS Code. When Claude is about to ask you for permission, the request also appears at the top of the page with **Approve** and **Deny**. Claude's own prompt stays up, so answer in either place.
+
+Claude carries on as it normally would whenever AgentWatch is closed, no page is open, or anything goes wrong. The hooks never approve anything on their own.
+
+**Rules** live in `~/.agentwatch/rules.json` and apply while AgentWatch is running:
+
+```json
+{ "rules": [
+  { "action": "ask",   "tool": "Bash", "match": "git push*" },
+  { "action": "deny",  "tool": "Bash", "match": "*drop database*" },
+  { "action": "allow", "tool": "Bash", "match": "npm test*" }
+] }
+```
+
+- `ask` makes Claude ask even where its own settings or auto mode would not. In a non-interactive run (`claude -p`) with nobody to ask, that means refused.
+- `deny` refuses. `allow` skips the question, but Claude's own deny and ask rules still apply, and an `allow` never covers a chained or redirected command.
+- The defaults only ask: pushes, `rm -rf`, migrations, deploys and secret files. They are a reminder, not a sandbox: a command can be written so no pattern recognises it.
+
+**Codex** needs no setup for agents started through AgentWatch: its approval question is read from the terminal and shown the same way. The rules above do not apply to Codex.
+
+Approvals are only accepted from the page, not with the token on disk. Still, an agent runs as your user: this is a convenience and a guard against mistakes, not protection against a hostile agent.
 
 ```sh
 npm test           # unit and end-to-end tests

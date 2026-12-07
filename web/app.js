@@ -31,6 +31,7 @@ let view = 'activity';
 let terminalView;
 /** Set after "New agent", until its row arrives. */
 let openWhenSeen;
+let approvals = [];
 const tbody = document.querySelector('#agents tbody');
 const connEl = document.getElementById('connection');
 
@@ -115,7 +116,11 @@ function groupRow(group) {
 }
 
 function render() {
-  const groups = buildTree([...agents.values()], collapsed);
+  // An agent with an open request shows as needing you, which also moves it to the top.
+  const shown = [...agents.values()].map((a) =>
+    approvals.some((r) => forAgent(r, a)) ? { ...a, status: 'waiting', blocked: 'approval' } : a,
+  );
+  const groups = buildTree(shown, collapsed);
   document.getElementById('empty').hidden = groups.length > 0;
   const rows = groups.flatMap((g) => [groupRow(g), ...g.rows.map((r) => agentRow(r, g))]);
   // Rows are rebuilt on every update, so put keyboard focus back where it was.
@@ -150,6 +155,7 @@ const stopButton = document.getElementById('stop');
 function cannotSend(a) {
   if (!a.terminalId) return 'AgentWatch did not start this agent, so it cannot type into it.';
   if (a.terminalExited) return 'This agent has exited.';
+  if (approvals.some((r) => forAgent(r, a))) return 'It is waiting for your decision: see the request above.';
   if (a.blocked) return 'It is asking a question: answer it in the Terminal tab.';
   if (a.id.startsWith('term:') && (a.source === 'claude' || a.source === 'codex')) {
     return 'No session yet: type your first message in the Terminal tab.';
@@ -370,6 +376,61 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+const requestsEl = document.getElementById('requests');
+const cards = new Map();
+
+const forAgent = (r, a) => r.agentId === a.id || (!!r.terminalId && r.terminalId === a.terminalId);
+
+function requestCard(r) {
+  const card = el('article', 'request');
+  const a = [...agents.values()].find((x) => forAgent(r, x));
+  const who = [SOURCE_LABEL[a?.source] ?? 'An agent', a?.project, a?.title].filter(Boolean).join(' · ');
+  const buttons = el('div', 'actions');
+  const answer = (label, decision, enabled) => {
+    const b = el('button', decision, label);
+    b.type = 'button';
+    b.disabled = true;
+    // A card that has just appeared under the pointer must not take a click meant for another.
+    if (enabled) setTimeout(() => (b.disabled = false), 700);
+    b.addEventListener('click', async () => {
+      try {
+        await post(`/api/approvals/${r.id}`, { decision });
+      } catch (err) {
+        note.textContent = err.message;
+      }
+    });
+    buttons.append(b);
+  };
+  answer('Approve', 'allow', r.canApprove);
+  answer('Deny', 'deny', r.canDeny);
+  if (a) {
+    const show = el('button', 'show', 'Show agent');
+    show.type = 'button';
+    show.addEventListener('click', () => select([...agents.values()].find((x) => forAgent(r, x))?.id));
+    buttons.append(show);
+  }
+  const note = el('p', 'sub', r.canApprove ? '' : 'Answer this one in the agent’s own window.');
+  card.append(el('h3', '', `${who} wants to ${r.summary}`), el('pre', '', r.detail), buttons, note);
+  return card;
+}
+
+function renderRequests() {
+  for (const [id, card] of cards) {
+    if (!approvals.some((r) => r.id === id)) {
+      card.remove();
+      cards.delete(id);
+    }
+  }
+  // Existing cards are left in place, so nothing moves while you read one.
+  for (const r of approvals) {
+    if (cards.has(r.id)) continue;
+    const card = requestCard(r);
+    cards.set(r.id, card);
+    requestsEl.append(card);
+  }
+  document.title = approvals.length ? `(${approvals.length}) AgentWatch` : 'AgentWatch';
+}
+
 function connect() {
   const source = new EventSource(`/api/stream?token=${encodeURIComponent(token)}`);
 
@@ -398,6 +459,11 @@ function connect() {
   source.addEventListener('event', (e) => {
     const event = JSON.parse(e.data);
     if (event.agentId === selectedId) addToFeed(event);
+  });
+  source.addEventListener('approvals', (e) => {
+    approvals = JSON.parse(e.data);
+    renderRequests();
+    render();
   });
   source.addEventListener('removed', (e) => {
     const { id } = JSON.parse(e.data);

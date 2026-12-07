@@ -5,10 +5,13 @@ import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import headless from '@xterm/headless';
+import { findCodexPrompt, type CodexPrompt } from '../adapters/codex-prompt.ts';
 import { projectName } from '../platform/paths.ts';
 import { agentSourceOf } from '../platform/processes.ts';
 import { spawnPty, type Pty, type PtyOptions } from '../platform/pty.ts';
 import { repoRoot } from '../platform/repo.ts';
+import type { Approvals } from './approvals.ts';
 import { matchCodexProcesses, type ProcessTree } from './hierarchy.ts';
 import type { Store } from './store.ts';
 import { emptyTokens, type Source } from './types.ts';
@@ -17,6 +20,7 @@ const MAX_BUFFER = 200_000;
 const KEEP_EXITED_MS = 10 * 60_000;
 const SUBMIT_DELAY_MS = 150;
 const KILL_AFTER_MS = 5_000;
+const SCREEN_SETTLE_MS = 200;
 
 export interface StartOptions {
   command: string;
@@ -31,6 +35,8 @@ export interface StartOptions {
 export interface TerminalEvents {
   data: [string];
   exit: [number];
+  /** Codex's approval question appeared, changed or went away. */
+  prompt: [CodexPrompt | undefined];
 }
 
 export class Terminal extends EventEmitter<TerminalEvents> {
@@ -46,6 +52,10 @@ export class Terminal extends EventEmitter<TerminalEvents> {
   readonly options: StartOptions;
   readonly source: Source;
   private proc: Pty;
+  /** A rendered copy of the screen, kept only where a question has to be read off it. */
+  private screen?: InstanceType<typeof headless.Terminal>;
+  private screenTimer?: NodeJS.Timeout;
+  prompt?: CodexPrompt;
 
   constructor(options: StartOptions, spawn: (o: PtyOptions) => Pty) {
     super();
@@ -59,15 +69,27 @@ export class Terminal extends EventEmitter<TerminalEvents> {
       cols: options.cols ?? 100,
       rows: options.rows ?? 30,
     });
+    if (this.source === 'codex') {
+      this.screen = new headless.Terminal({
+        cols: options.cols ?? 100,
+        rows: options.rows ?? 30,
+        allowProposedApi: true,
+      });
+    }
     this.proc.onData((data) => {
       const mode = data.lastIndexOf('\x1b[?2004');
       if (mode !== -1) this.bracketedPaste = data[mode + 7] === 'h';
       this.buffer += data;
       if (this.buffer.length > MAX_BUFFER) this.buffer = this.buffer.slice(-MAX_BUFFER);
       this.emit('data', data);
+      this.screen?.write(data, () => {
+        this.screenTimer ??= setTimeout(() => this.readScreen(), SCREEN_SETTLE_MS);
+      });
     });
     this.proc.onExit((code) => {
       this.exitCode = code;
+      clearTimeout(this.screenTimer);
+      this.setPrompt(undefined);
       this.emit('exit', code);
     });
   }
@@ -88,6 +110,29 @@ export class Terminal extends EventEmitter<TerminalEvents> {
     if (this.exited) return;
     const clamp = (n: number) => Math.min(500, Math.max(2, Math.floor(n)));
     this.proc.resize(clamp(cols), clamp(rows));
+    this.screen?.resize(clamp(cols), clamp(rows));
+  }
+
+  private visibleLines(): string[] {
+    const buffer = this.screen!.buffer.active;
+    return Array.from({ length: this.screen!.rows }, (_, i) => buffer.getLine(buffer.baseY + i)?.translateToString(true) ?? '');
+  }
+
+  private readScreen(): void {
+    this.screenTimer = undefined;
+    if (!this.exited) this.setPrompt(findCodexPrompt(this.visibleLines()));
+  }
+
+  private setPrompt(next: CodexPrompt | undefined): void {
+    if (JSON.stringify(next) === JSON.stringify(this.prompt)) return;
+    this.prompt = next;
+    this.emit('prompt', next);
+  }
+
+  /** Press the key for an answer, only if that very question is still on the screen. */
+  answer(question: CodexPrompt, allow: boolean): void {
+    if (!this.screen || JSON.stringify(findCodexPrompt(this.visibleLines())) !== JSON.stringify(question)) return;
+    this.write(allow ? 'y' : '\x1b');
   }
 
   /** Type a message and press Enter. Control characters are removed so text cannot act as keys. */
@@ -119,10 +164,12 @@ export class Terminals {
   private all = new Map<string, Terminal>();
   private store: Store;
   private spawn: (o: PtyOptions) => Pty;
+  private approvals?: Approvals;
 
-  constructor(store: Store, spawn: (o: PtyOptions) => Pty = spawnPty) {
+  constructor(store: Store, spawn: (o: PtyOptions) => Pty = spawnPty, approvals?: Approvals) {
     this.store = store;
     this.spawn = spawn;
+    this.approvals = approvals;
   }
 
   get(id: string): Terminal | undefined {
@@ -141,6 +188,7 @@ export class Terminals {
     this.all.set(terminal.id, terminal);
     this.showPlaceholder(terminal);
     terminal.on('exit', (code) => this.onExit(terminal, code));
+    terminal.on('prompt', (prompt) => this.onPrompt(terminal, prompt));
     return terminal;
   }
 
@@ -189,6 +237,23 @@ export class Terminals {
 
   stopAll(): void {
     for (const t of this.all.values()) t.stop();
+  }
+
+  private onPrompt(t: Terminal, prompt: CodexPrompt | undefined): void {
+    this.approvals?.withdrawWhere((a) => a.terminalId === t.id);
+    if (!prompt) return;
+    const { question, detail, canApprove, canDeny } = prompt;
+    this.approvals?.add(
+      {
+        agentId: t.agentId ?? `term:${t.id}`,
+        terminalId: t.id,
+        summary: question.replace(/^Would you like to /, '').replace(/\?$/, ''),
+        detail,
+        canApprove,
+        canDeny,
+      },
+      (decision) => decision && t.answer(prompt, decision === 'allow'),
+    );
   }
 
   private showPlaceholder(t: Terminal): void {

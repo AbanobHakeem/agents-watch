@@ -1,12 +1,17 @@
+import path from 'node:path';
 import { ClaudeAdapter } from './adapters/claude.ts';
 import { CodexAdapter } from './adapters/codex.ts';
+import { Approvals } from './core/approvals.ts';
 import { linkByProcessTree } from './core/hierarchy.ts';
+import { withdrawAnswered } from './core/hook-handler.ts';
+import { loadRules } from './core/rules.ts';
 import { Store } from './core/store.ts';
 import { Terminals } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
+import { hooksInstalled } from './platform/claude-hooks.ts';
 import { agentPaths } from './platform/paths.ts';
 import { agentSourceOf, ProcessScanner } from './platform/processes.ts';
-import { removeServiceFile, writeServiceFile } from './platform/runtime.ts';
+import { removeServiceFile, serviceFilePath, writeServiceFile } from './platform/runtime.ts';
 import { startServer } from './server.ts';
 
 const store = new Store();
@@ -15,7 +20,11 @@ const scanner = new ProcessScanner();
 const claude = new ClaudeAdapter(store, scanner, paths.claude);
 const codex = new CodexAdapter(store, scanner, paths.codex);
 
-const terminals = new Terminals(store);
+const approvals = new Approvals();
+const terminals = new Terminals(store, undefined, approvals);
+withdrawAnswered(store, approvals);
+const rulesFile = path.join(path.dirname(serviceFilePath()), 'rules.json');
+const rules = () => loadRules(rulesFile);
 
 scanner.on('scan', () => {
   terminals.adopt(scanner); // first, so our own agents are matched before they are linked
@@ -39,15 +48,28 @@ function stopExternal(agent: Agent): boolean {
   }
 }
 
-const server = await startServer({ store, port, terminals, stopExternal });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules });
+rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
 console.log(`AgentWatch is running. Open this link (it contains your access token):\n\n  ${server.url}#token=${server.token}\n`);
+
+try {
+  console.log(
+    hooksInstalled()
+      ? `Claude approvals: on. Rules: ${rulesFile}\n`
+      : 'Claude approvals: off. Turn them on with: aw hooks install\n',
+  );
+} catch (err) {
+  console.log(`Claude approvals: unknown (${(err as Error).message})\n`);
+}
 
 const shutdown = async () => {
   scanner.stop();
   terminals.stopAll(); // they live in this process and cannot outlast it
   removeServiceFile();
+  approvals.withdrawWhere(() => true); // hand open questions back to Claude
+  await new Promise((resolve) => setImmediate(resolve));
   await claude.stop();
   await codex.stop();
   await server.close();

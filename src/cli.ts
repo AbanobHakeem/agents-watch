@@ -3,6 +3,7 @@
 // The agent belongs to the service, so closing this window does not stop it.
 
 import http from 'node:http';
+import { hooksInstalled, settingsFile, setHooks } from './platform/claude-hooks.ts';
 import { readServiceFile, type ServiceFile } from './platform/runtime.ts';
 
 const DETACH = '\x1d'; // Ctrl+]
@@ -11,6 +12,7 @@ const USAGE = `Usage:
   aw run [--role <name>] [--parent <agent id>] <command> [arguments...]
   aw ls
   aw attach <terminal id>
+  aw hooks install | uninstall | status    approve Claude's actions from the page
 
 Examples:
   aw run claude
@@ -109,9 +111,19 @@ function attach(service: ServiceFile, id: string): void {
   req.end();
 }
 
+function hooks(action: string | undefined): void {
+  const file = settingsFile();
+  if (action === 'status') return console.log(`${hooksInstalled() ? 'installed' : 'not installed'} (${file})`);
+  if (action !== 'install' && action !== 'uninstall') fail(USAGE);
+  setHooks(action === 'install');
+  console.log(`${action === 'install' ? 'Added' : 'Removed'} AgentWatch's hooks in ${file}`);
+  console.log(`The previous version is saved as ${file}.before-agentwatch`);
+}
+
 async function main(argv: string[]): Promise<void> {
   const [verb, ...rest] = argv;
   if (!verb || verb === '--help' || verb === '-h') return console.log(USAGE);
+  if (verb === 'hooks') return hooks(rest[0]);
   const service = readServiceFile() ?? fail('AgentWatch is not running. Start it with: npm start');
 
   if (verb === 'ls') {
