@@ -5,7 +5,7 @@ One live view of every AI agent you are running: what each one is doing, how the
 - **Across vendors at once:** Claude Code, Codex, Antigravity and local models.
 - **Cross-platform:** Linux, Windows and macOS, with the phone as a remote control.
 
-**Status: phase 10 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. Local models show up through a small proxy. Each branch is tracked as a task with a pipeline stage and an estimated cost. The desktop window and tray icon (phase 6) are not built yet. It installs as a package and can be used from your phone, but has only been run on Linux.
+**Status: phase 12 of the [build order](PLAN.md#build-order).** It shows Claude Code, Codex and Antigravity sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. Local models show up through a small proxy. Each branch is tracked as a task with a pipeline stage and an estimated cost. The desktop window and tray icon (phase 6) and the native phone apps (phase 11) are not built. It installs as a package and can be used from your phone, but has only been run on Linux.
 
 How a parent is found:
 
@@ -62,7 +62,7 @@ The first time, the phone warns that it does not know the certificate, because y
 - **Never forward this port from your router or otherwise put it on the internet.** To reach it away from home, use a private network such as Tailscale or WireGuard and give `--phone` that address.
 - If your computer's address changes, pair again. A firewall may need to allow the port.
 - Making the certificate needs `openssl`, which macOS and Linux have and Git for Windows includes.
-- The phone is told about new requests only while the page is open on it. Push notifications are phase 11.
+- The phone is told about new requests only while the page is open on it. Push notifications would need the native apps (phase 11).
 
 ## Windows and macOS
 
@@ -144,6 +144,17 @@ This follows the [operating plan](docs/OPERATING_PLAN.md).
 - **Merge gate:** when a reviewer finishes, the task asks "Merge?". AgentWatch does not merge or read CI: you check the pull request and say when it is merged. An agent running `gh pr merge` is also asked about.
 - **Cost:** Claude tokens at API prices, per agent, per task and per merged task over 7 days. On a subscription you do not pay these amounts. Codex and local models are not priced, and a `+` marks a total that leaves something out. Only sessions seen while AgentWatch was running are counted. Tasks are kept in `~/.agentwatch/tasks.json`.
 - **Support and marketing:** `aw run --function support claude` lists an agent under that function instead of its repository.
+
+## Antigravity
+
+View only, and nothing to set up. Conversations are listed for 24 hours after their last activity.
+
+| | What you see |
+|---|---|
+| Antigravity IDE | Title, project, activity step by step, status and plan |
+| Antigravity app | Title, project and status, but no activity |
+
+Tokens, cost and models are not shown, and nothing can be sent to these agents. Its files are an internal format that an update can change. It has been checked against past conversations on Linux, not yet against one running live.
 
 ## Local models
 

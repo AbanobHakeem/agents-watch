@@ -9,7 +9,7 @@ export type Platform = 'linux' | 'darwin' | 'win32';
 export interface AgentPaths {
   claude: { root: string; sessions: string; projects: string; plans: string };
   codex: { root: string; sessions: string; index: string; goals: string };
-  antigravity: { root: string };
+  antigravity: { brain: string; conversations: string; summaries: string };
   cursor: { root: string };
   /** Platforms on which these locations were checked on a real machine. */
   verifiedOn: Platform[];
@@ -47,8 +47,12 @@ export function agentPaths(ctx: PathContext = currentContext()): AgentPaths {
       index: p.join(codexRoot, 'session_index.jsonl'),
       goals: p.join(codexRoot, 'goals_1.sqlite'),
     },
-    // Unverified guesses outside Linux; Antigravity and Cursor are expected to differ.
-    antigravity: { root: p.join(ctx.home, '.gemini', 'antigravity') },
+    // The IDE and the standalone app keep separate folders. Unverified outside Linux.
+    antigravity: {
+      brain: p.join(ctx.home, '.gemini', 'antigravity-ide', 'brain'),
+      conversations: p.join(ctx.home, '.gemini', 'antigravity-ide', 'conversations'),
+      summaries: p.join(ctx.home, '.gemini', 'antigravity', 'conversation_summaries.db'),
+    },
     cursor: { root: p.join(ctx.home, '.cursor') },
     verifiedOn: ['linux'],
   };

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { AntigravityAdapter } from './adapters/antigravity.ts';
 import { ClaudeAdapter } from './adapters/claude.ts';
 import { CodexAdapter } from './adapters/codex.ts';
 import { LocalProxy } from './adapters/local.ts';
@@ -24,6 +25,7 @@ const paths = agentPaths();
 const scanner = new ProcessScanner();
 const claude = new ClaudeAdapter(store, scanner, paths.claude);
 const codex = new CodexAdapter(store, scanner, paths.codex);
+const antigravity = new AntigravityAdapter(store, scanner, paths.antigravity);
 
 const approvals = new Approvals();
 const dataDir = path.dirname(serviceFilePath());
@@ -41,6 +43,7 @@ scanner.on('scan', () => {
 scanner.start();
 claude.start();
 codex.start();
+antigravity.start();
 
 const port = Number(process.env.AW_PORT ?? 7317);
 /** Only a Claude session names its process, and only while that PID still is Claude is it killed. */
@@ -117,6 +120,7 @@ const shutdown = async () => {
   await new Promise((resolve) => setImmediate(resolve));
   await claude.stop();
   await codex.stop();
+  antigravity.stop();
   await local.stop();
   await server.close();
   process.exit(0);

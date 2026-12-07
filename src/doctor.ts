@@ -88,6 +88,8 @@ export async function doctor(): Promise<void> {
   console.log(`\n      ${folder('Claude Code sessions', paths.claude.sessions, '.json')}`);
   console.log(`      ${folder('Claude Code transcripts', paths.claude.projects, '.jsonl')}`);
   console.log(`      ${folder('Codex sessions', paths.codex.sessions, '.jsonl')}`);
+  console.log(`      ${folder('Antigravity IDE conversations', paths.antigravity.brain, '.jsonl')}`);
+  console.log(`      Antigravity app summaries: ${fs.existsSync(paths.antigravity.summaries) ? 'found' : 'not found'}`);
   for (const command of ['claude', 'codex']) {
     const file = findOnPath(command);
     console.log(`      ${command}: ${file ? hideHome(path.normalize(file)) : 'not on PATH'}`);

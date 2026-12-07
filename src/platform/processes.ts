@@ -16,7 +16,7 @@ export interface ProcessInfo {
 const KNOWN_AGENTS: Array<[RegExp, Source]> = [
   [/^claude$/, 'claude'],
   [/^codex$/, 'codex'],
-  [/^antigravity$/, 'antigravity'],
+  [/^antigravity([ -]ide)?$/, 'antigravity'],
   [/^cursor-agent$/, 'cursor'],
   [/^(ollama|llama-server)$/, 'local'],
 ];
