@@ -27,6 +27,8 @@ export interface CodexLine {
   prompt?: string;
   /** true when a turn starts, false when it ends. */
   turnOpen?: boolean;
+  /** The checklist Codex keeps with its update_plan tool. */
+  plan?: string;
   events: ParsedEvent[];
 }
 
@@ -50,6 +52,20 @@ export function describeCodexCall(name: string, rawArgs: unknown): string {
   const cmd = args?.cmd ?? args?.command;
   if (cmd) return oneLine(`Bash: ${Array.isArray(cmd) ? cmd.join(' ') : cmd}`);
   return oneLine(name);
+}
+
+/** update_plan arguments as a markdown checklist. */
+export function planChecklist(rawArgs: unknown): string | undefined {
+  try {
+    const { plan, explanation } = JSON.parse(String(rawArgs));
+    const steps = plan.map((s: any) => {
+      const mark = s.status === 'completed' ? 'x' : s.status === 'in_progress' ? '~' : ' ';
+      return `- [${mark}] ${s.step}`;
+    });
+    return [explanation, ...steps].filter(Boolean).join('\n');
+  } catch {
+    return undefined;
+  }
 }
 
 export function describePatch(patch: string): string {
@@ -154,7 +170,10 @@ function responseItem(p: any, out: CodexLine): void {
       out.events.push({ kind: 'thinking', summary: 'Thinking' });
       break;
     case 'function_call':
-      if (typeof p.name === 'string') {
+      if (p.name === 'update_plan') {
+        out.plan = planChecklist(p.arguments);
+        out.events.push({ kind: 'tool_call', summary: 'Updated its plan' });
+      } else if (typeof p.name === 'string') {
         out.events.push({ kind: 'tool_call', summary: describeCodexCall(p.name, p.arguments) });
       }
       break;

@@ -1,6 +1,7 @@
 // Codex adapter. Read-only: it watches Codex's files and never writes to them.
 //   sessions/YYYY/MM/DD/rollout-*.jsonl   one file per thread, one event per line
 //   session_index.jsonl                   thread names
+//   goals_1.sqlite                        the goal of each thread
 
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -12,6 +13,7 @@ import type { AgentPaths } from '../platform/paths.ts';
 import { projectName } from '../platform/paths.ts';
 import { repoRoot } from '../platform/repo.ts';
 import { agentSourceOf, type ProcessScanner } from '../platform/processes.ts';
+import { readGoals } from './codex-goals.ts';
 import { codexStatus, parseRolloutLine, type CodexMeta } from './codex-parse.ts';
 import { LineTail } from './tail.ts';
 
@@ -27,6 +29,7 @@ interface ThreadState {
   contextTokens?: number;
   prompt?: string;
   turnOpen?: boolean;
+  plan?: string;
   lastEventAt?: string;
   lastAction?: string;
 }
@@ -38,6 +41,8 @@ export class CodexAdapter {
   /** Keyed by rollout file path. */
   private threads = new Map<string, ThreadState>();
   private names = new Map<string, string>();
+  private goals = new Map<string, string>();
+  private goalsStamp = '';
   private watchers: FSWatcher[] = [];
   private onScan = () => this.refresh();
 
@@ -125,6 +130,7 @@ export class CodexAdapter {
     if (parsed.prompt) state.prompt ??= parsed.prompt;
     if (parsed.turnOpen !== undefined) state.turnOpen = parsed.turnOpen;
     if (parsed.time) state.lastEventAt = parsed.time;
+    if (parsed.plan) state.plan = parsed.plan;
 
     for (const ev of parsed.events) {
       // "Turn finished" is shown in the feed but should not hide what the agent last did.
@@ -136,7 +142,20 @@ export class CodexAdapter {
     if (state.loaded) this.render(state);
   }
 
+  private refreshGoals(): void {
+    // SQLite writes go to the -wal file first, so watch the times of both.
+    const stamp = [this.paths.goals, `${this.paths.goals}-wal`]
+      .map((f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0)
+      .join();
+    if (stamp === this.goalsStamp) return;
+    const goals = readGoals(this.paths.goals);
+    if (!goals) return; // busy or unreadable: try again on the next scan
+    this.goals = goals;
+    this.goalsStamp = stamp;
+  }
+
   private refresh(): void {
+    this.refreshGoals();
     for (const [file, state] of this.threads) {
       if (!state.loaded) continue;
       if (state.lastEventAt && Date.now() - Date.parse(state.lastEventAt) > RECENT_MS) {
@@ -186,7 +205,10 @@ export class CodexAdapter {
       tokens: { ...state.tokens },
       contextTokens: state.contextTokens,
       entrypoint: m.originator,
+      goal: this.goals.get(m.id),
+      hasPlan: state.plan ? true : undefined,
     };
+    if (state.plan) this.store.setPlan(agent.id, { text: state.plan });
     this.store.upsert(agent);
   }
 }

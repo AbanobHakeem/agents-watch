@@ -44,6 +44,7 @@ interface TranscriptState {
   lastAction?: string;
   /** Tool calls in this transcript that started a subagent. */
   spawns: Set<string>;
+  plan?: { file?: string; text?: string };
 }
 
 interface SubagentState extends TranscriptState {
@@ -213,6 +214,7 @@ export class ClaudeAdapter {
     if (parsed.model) state.model = parsed.model;
     state.startedAt ??= parsed.time;
     for (const id of parsed.spawns ?? []) state.spawns.add(id);
+    if (parsed.plan) this.notePlan(state, parsed.plan);
     if (parsed.messageId && parsed.usage && !state.seenMessages.has(parsed.messageId)) {
       state.seenMessages.add(parsed.messageId);
       const u = parsed.usage;
@@ -229,6 +231,15 @@ export class ClaudeAdapter {
       this.store.addEvent({ agentId: state.agentId, time, ...ev }, { silent: !state.loaded });
     }
     if (state.loaded) render();
+  }
+
+  /** Transcripts are not trusted to name any file: only ones in the plans folder are kept. */
+  private notePlan(state: TranscriptState, plan: { file?: string; text?: string }): void {
+    const file = plan.file && path.resolve(plan.file);
+    const inPlans = !!file && path.dirname(file) === path.resolve(this.paths.plans) && file.endsWith('.md');
+    // A write elsewhere is just a markdown file; a presented plan without a file still counts.
+    if (!inPlans && (plan.file || !plan.text)) return;
+    state.plan = { file: inPlans ? file : undefined, text: plan.text ?? state.plan?.text };
   }
 
   /** Pick up new subagents, read what they wrote, and drop the ones that went quiet. */
@@ -300,6 +311,7 @@ export class ClaudeAdapter {
 
   private render(state: SessionState): void {
     const s = state.session;
+    if (state.plan) this.store.setPlan(state.agentId, state.plan);
     this.store.upsert({
       ...this.common(state, s.cwd),
       status: claudeStatus({ alive: this.isAlive(state), sessionStatus: s.status, lastEventAt: state.lastEventAt }),
@@ -307,6 +319,7 @@ export class ClaudeAdapter {
       title: state.title ?? s.name,
       startedAt: s.startedAt ? new Date(s.startedAt).toISOString() : undefined,
       entrypoint: s.entrypoint,
+      hasPlan: state.plan ? true : undefined,
       blocked: s.status === 'waiting' ? String(s.waitingFor ?? 'your answer') : undefined,
     });
   }

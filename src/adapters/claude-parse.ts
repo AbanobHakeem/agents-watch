@@ -45,6 +45,8 @@ export interface ParsedLine {
   events: ParsedEvent[];
   /** Ids of the calls on this line that started a subagent. */
   spawns?: string[];
+  /** A plan written or presented on this line. */
+  plan?: { file?: string; text?: string };
 }
 
 /** subagents/agent-<id>.meta.json, written next to each subagent transcript. */
@@ -152,6 +154,14 @@ export function parseTranscriptLine(line: string): ParsedLine | undefined {
         out.events.push({ kind: 'thinking', summary: 'Thinking' });
       } else if (b.type === 'tool_use' && typeof b.name === 'string') {
         if ((b.name === 'Agent' || b.name === 'Task') && typeof b.id === 'string') (out.spawns ??= []).push(b.id);
+        const i = (b.input ?? {}) as Record<string, unknown>;
+        const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+        if (b.name === 'ExitPlanMode') out.plan = { file: str(i.planFilePath), text: str(i.plan) };
+        else if (b.name === 'Write' || b.name === 'Edit') {
+          // Only a candidate: the adapter keeps it if the file is inside Claude's plans folder.
+          const file = str(i.file_path);
+          if (file?.endsWith('.md')) out.plan = { file, text: b.name === 'Write' ? str(i.content) : undefined };
+        }
         out.events.push({
           kind: 'tool_call',
           summary: describeToolCall(b.name, (b.input ?? {}) as Record<string, unknown>),

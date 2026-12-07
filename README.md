@@ -5,7 +5,7 @@ One live view of every AI agent you are running: what each one is doing, how the
 - **Across vendors at once:** Claude Code, Codex, Antigravity and local models.
 - **Cross-platform:** Linux, Windows and macOS, with the phone as a remote control.
 
-**Status: phase 5 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do.
+**Status: phase 6 (part) of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. The desktop window and tray icon are not built yet.
 
 How a parent is found:
 
@@ -72,6 +72,11 @@ Claude carries on as it normally would whenever AgentWatch is closed, no page is
 **Codex** needs no setup for agents started through AgentWatch: its approval question is read from the terminal and shown the same way. The rules above do not apply to Codex.
 
 Approvals are only accepted from the page, not with the token on disk. Still, an agent runs as your user: this is a convenience and a guard against mistakes, not protection against a hostile agent.
+
+## Plans and notifications
+
+- **Plan tab:** Claude Code plans (from `~/.claude/plans`) and Codex checklists. Codex goals show above the activity feed.
+- **Notifications:** turn them on with the button in the header. While you are looking elsewhere, it tells you when an agent needs a decision, asks a question or finishes its turn. They need the page to stay open, and leave out commands and prompts.
 
 ```sh
 npm test           # unit and end-to-end tests

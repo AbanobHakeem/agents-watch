@@ -22,11 +22,13 @@ const MODULES = '../node_modules/';
 /** Agents the page offers under "New agent". */
 const PRESETS = ['claude', 'codex'];
 const MAX_BODY = 64 * 1024;
+const MAX_PLAN = 100_000;
 const MAX_HOOK_BODY = 1024 * 1024;
 const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
   '/tree.js': { file: 'tree.js', type: 'text/javascript; charset=utf-8' },
+  '/notify.js': { file: 'notify.js', type: 'text/javascript; charset=utf-8' },
   '/terminal.js': { file: 'terminal.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
   '/vendor/xterm.js': { file: `${MODULES}@xterm/xterm/lib/xterm.js`, type: 'text/javascript; charset=utf-8' },
@@ -149,6 +151,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const id = decodeURIComponent(eventsMatch[1]!);
         if (!store.get(id)) return send(res, 404, { error: 'no such agent' });
         return send(res, 200, store.eventsFor(id));
+      }
+
+      const planMatch = url.pathname.match(/^\/api\/agents\/([^/]+)\/plan$/);
+      if (planMatch) {
+        const plan = store.planFor(decodeURIComponent(planMatch[1]!));
+        if (!plan) return send(res, 404, { error: 'no plan' });
+        // The file is newer than the text in the transcript when it has been edited since.
+        let text = plan.text ?? '';
+        if (plan.file) text = await fs.readFile(plan.file, 'utf8').catch(() => text);
+        return send(res, 200, { text: text.slice(0, MAX_PLAN) });
       }
 
       if (url.pathname === '/api/stream') return stream(req, res);

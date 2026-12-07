@@ -159,7 +159,19 @@ button {
 #feed .error { color: var(--waiting); }
 
 
-#new-agent { margin-left: auto; align-self: center; }
+#notify { margin-left: auto; align-self: center; }
+#new-agent { align-self: center; }
+#goal { margin: 0; padding: 8px 14px 0; font-size: 13px; }
+#plan {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 14px;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 #tabs { display: flex; gap: 4px; padding: 8px 14px 0; }
 #tabs button[aria-pressed="true"] { background: var(--row-hover); font-weight: 600; }

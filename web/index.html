@@ -14,6 +14,7 @@
   <header>
     <h1>AgentWatch</h1>
     <span id="connection" class="conn">connecting…</span>
+    <button id="notify" type="button" aria-pressed="false" hidden>Notifications: off</button>
     <button id="new-agent" type="button" hidden>+ New agent</button>
   </header>
 
@@ -49,11 +50,14 @@
         </div>
         <button id="detail-close" type="button">Close</button>
       </div>
+      <p id="goal" dir="auto" hidden></p>
       <div id="tabs" role="group" aria-label="View" hidden>
         <button type="button" data-view="activity">Activity</button>
+        <button type="button" data-view="plan">Plan</button>
         <button type="button" data-view="terminal">Terminal</button>
       </div>
       <ol id="feed" aria-live="polite"></ol>
+      <pre id="plan" dir="auto" tabindex="0" hidden></pre>
       <div id="terminal" hidden></div>
 
       <form id="compose">

@@ -1,6 +1,7 @@
 // AgentWatch list view and activity feed. All agent text goes through textContent, never innerHTML:
 // transcripts can contain anything, including HTML.
 
+import { agentsToAnnounce } from './notify.js';
 import { openTerminal } from './terminal.js';
 import { buildTree } from './tree.js';
 
@@ -174,13 +175,37 @@ function renderControls(a) {
   hintEl.textContent = hintEl.dataset.error || reason;
   hintEl.classList.toggle('error', !!hintEl.dataset.error);
 
-  document.getElementById('tabs').hidden = !a.terminalId;
-  showView(a.terminalId ? view : 'activity', a.terminalId);
+  const goalEl = document.getElementById('goal');
+  goalEl.hidden = !a.goal;
+  goalEl.textContent = a.goal ? `Goal: ${a.goal}` : '';
+
+  const available = { activity: true, plan: !!a.hasPlan, terminal: !!a.terminalId };
+  document.getElementById('tabs').hidden = !a.hasPlan && !a.terminalId;
+  for (const b of document.querySelectorAll('#tabs button')) b.hidden = !available[b.dataset.view];
+  showView(available[view] ? view : 'activity', a.terminalId);
+  if (a.hasPlan && view === 'plan') void loadPlan(a);
+}
+
+const planEl = document.getElementById('plan');
+let planShown;
+
+/** Fetched again whenever the agent does something, since it may have edited the plan. */
+async function loadPlan(a) {
+  const key = `${a.id}|${a.lastEventAt}`;
+  if (key === planShown) return;
+  planShown = key;
+  const res = await fetch(`/api/agents/${encodeURIComponent(a.id)}/plan`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (a.id !== selectedId) return;
+  planEl.textContent = res.ok ? (await res.json()).text : 'The plan could not be read.';
 }
 
 function showView(next, terminalId) {
   const terminal = next === 'terminal' && terminalId;
-  feedEl.hidden = !!terminal;
+  const plan = next === 'plan';
+  feedEl.hidden = !!terminal || plan;
+  planEl.hidden = !plan;
   document.getElementById('terminal').hidden = !terminal;
   document.getElementById('detail').classList.toggle('with-terminal', !!terminal);
   for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-pressed', String(b.dataset.view === next));
@@ -255,7 +280,7 @@ document.getElementById('tabs').addEventListener('click', (e) => {
   view = next;
   renderDetailHead();
   if (next === 'terminal') terminalView?.focus();
-  else feedEl.scrollTop = feedEl.scrollHeight;
+  else if (next === 'activity') feedEl.scrollTop = feedEl.scrollHeight;
 });
 
 const newDialog = document.getElementById('new-dialog');
@@ -336,6 +361,8 @@ async function loadHistory(id) {
 function select(id) {
   if (id !== selectedId) {
     messageEl.value = '';
+    planEl.textContent = '';
+    planShown = undefined;
     delete hintEl.dataset.error;
     disarm();
     // Stay on the terminal when the same agent only got a new row id.
@@ -431,6 +458,36 @@ function renderRequests() {
   document.title = approvals.length ? `(${approvals.length}) AgentWatch` : 'AgentWatch';
 }
 
+const notifyButton = document.getElementById('notify');
+const NOTIFY_KEY = 'aw-notify';
+const notifying = () => localStorage.getItem(NOTIFY_KEY) === 'on' && Notification.permission === 'granted';
+
+function renderNotifyButton() {
+  const on = notifying();
+  notifyButton.textContent = `Notifications: ${on ? 'on' : 'off'}`;
+  notifyButton.setAttribute('aria-pressed', String(on));
+}
+
+notifyButton.addEventListener('click', async () => {
+  if (notifying()) localStorage.setItem(NOTIFY_KEY, 'off');
+  else if ((await Notification.requestPermission()) === 'granted') localStorage.setItem(NOTIFY_KEY, 'on');
+  renderNotifyButton();
+  if (Notification.permission === 'denied') notifyButton.textContent = 'Notifications are blocked by the browser';
+});
+
+/** Only while you are looking elsewhere. Commands and prompts are left out: they may show on a lock screen. */
+function notify(title, body, tag, agentId) {
+  if (!notifying() || (document.visibilityState === 'visible' && document.hasFocus())) return;
+  const n = new Notification(title, { body, tag });
+  n.onclick = () => {
+    window.focus();
+    if (agentId && agents.has(agentId)) select(agentId);
+    n.close();
+  };
+}
+
+const describeAgent = (a) => [SOURCE_LABEL[a?.source], a?.project, a?.title].filter(Boolean).join(' · ');
+
 function connect() {
   const source = new EventSource(`/api/stream?token=${encodeURIComponent(token)}`);
 
@@ -452,6 +509,7 @@ function connect() {
   });
   source.addEventListener('agent', (e) => {
     const a = JSON.parse(e.data);
+    for (const reason of agentsToAnnounce(agents.get(a.id), a)) notify(reason, describeAgent(a), a.id, a.id);
     agents.set(a.id, a);
     render();
     openStarted();
@@ -461,7 +519,13 @@ function connect() {
     if (event.agentId === selectedId) addToFeed(event);
   });
   source.addEventListener('approvals', (e) => {
-    approvals = JSON.parse(e.data);
+    const next = JSON.parse(e.data);
+    for (const r of next) {
+      if (approvals.some((old) => old.id === r.id)) continue;
+      const a = [...agents.values()].find((x) => forAgent(r, x));
+      notify('An agent is waiting for your decision', describeAgent(a), r.id, a?.id);
+    }
+    approvals = next;
     renderRequests();
     render();
   });
@@ -479,6 +543,10 @@ token = readToken();
 if (token) {
   connect();
   newButton.hidden = false;
+  if ('Notification' in window) {
+    notifyButton.hidden = false;
+    renderNotifyButton();
+  }
   setInterval(render, 5000); // keep the "Active" column fresh
 } else {
   document.getElementById('no-token').hidden = false;

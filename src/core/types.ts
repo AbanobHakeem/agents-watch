@@ -35,6 +35,10 @@ export interface Agent {
   contextTokens?: number;
   /** How the agent was started, e.g. "claude-vscode" or "cli". */
   entrypoint?: string;
+  /** The goal the tool is pursuing, when it records one (Codex). */
+  goal?: string;
+  /** A plan can be fetched for this agent. */
+  hasPlan?: boolean;
   /** Set when AgentWatch started this agent and owns its terminal. */
   terminalId?: string;
   terminalExited?: boolean;

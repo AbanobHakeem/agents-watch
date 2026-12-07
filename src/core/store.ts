@@ -3,6 +3,12 @@ import type { Agent, AgentEvent } from './types.ts';
 
 const MAX_EVENTS_PER_AGENT = 200;
 
+/** Where an agent's plan is: a file the tool keeps up to date, or the text itself. */
+export interface Plan {
+  file?: string;
+  text?: string;
+}
+
 export type Notes = Partial<Pick<Agent, 'parentId' | 'role' | 'terminalId' | 'terminalExited'>>;
 
 export interface StoreEvents {
@@ -15,6 +21,7 @@ export interface StoreEvents {
 export class Store extends EventEmitter<StoreEvents> {
   private agents = new Map<string, Agent>();
   private events = new Map<string, AgentEvent[]>();
+  private plans = new Map<string, Plan>();
   /** What we know from outside the agent's own files, kept across adapter updates. */
   private notes = new Map<string, Notes>();
 
@@ -28,6 +35,14 @@ export class Store extends EventEmitter<StoreEvents> {
 
   eventsFor(id: string): AgentEvent[] {
     return this.events.get(id) ?? [];
+  }
+
+  planFor(id: string): Plan | undefined {
+    return this.plans.get(id);
+  }
+
+  setPlan(id: string, plan: Plan): void {
+    this.plans.set(id, plan);
   }
 
   /** Create or update an agent. Only emits when something actually changed. */
@@ -78,6 +93,7 @@ export class Store extends EventEmitter<StoreEvents> {
     if (!this.agents.delete(id)) return;
     this.notes.delete(id);
     this.events.delete(id);
+    this.plans.delete(id);
     this.emit('removed', id);
   }
 
