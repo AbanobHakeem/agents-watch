@@ -3,6 +3,7 @@ import { ClaudeAdapter } from './adapters/claude.ts';
 import { CodexAdapter } from './adapters/codex.ts';
 import { LocalProxy } from './adapters/local.ts';
 import { Approvals } from './core/approvals.ts';
+import { Devices } from './core/devices.ts';
 import { linkByProcessTree } from './core/hierarchy.ts';
 import { withdrawAnswered } from './core/hook-handler.ts';
 import { loadRules } from './core/rules.ts';
@@ -10,11 +11,13 @@ import { Store } from './core/store.ts';
 import { Tasks } from './core/tasks.ts';
 import { Terminals } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
+import { certificateFor } from './platform/certificate.ts';
 import { hooksInstalled } from './platform/claude-hooks.ts';
+import { choosePhoneAddress } from './platform/network.ts';
 import { agentPaths } from './platform/paths.ts';
 import { agentSourceOf, ProcessScanner } from './platform/processes.ts';
 import { removeServiceFile, serviceFilePath, writeServiceFile } from './platform/runtime.ts';
-import { startServer } from './server.ts';
+import { startServer, type PhoneOptions } from './server.ts';
 
 const store = new Store();
 const paths = agentPaths();
@@ -53,11 +56,37 @@ function stopExternal(agent: Agent): boolean {
   }
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks });
+/** `--phone` or `--phone <address>`, or AW_PHONE. Off otherwise. */
+function phoneOptions(): PhoneOptions | undefined {
+  const at = process.argv.indexOf('--phone');
+  const next = at === -1 ? process.env.AW_PHONE : process.argv[at + 1];
+  if (at === -1 && !next) return undefined;
+  const host = choosePhoneAddress(next && next !== '1' && !next.startsWith('-') ? next : undefined);
+  return {
+    host,
+    port: Number(process.env.AW_PHONE_PORT ?? 7319),
+    certificate: certificateFor(host, dataDir),
+    devices: new Devices(path.join(dataDir, 'devices.json')),
+  };
+}
+
+let phone: PhoneOptions | undefined;
+try {
+  phone = phoneOptions();
+} catch (err) {
+  console.error(`Phone access could not start: ${(err as Error).message}`);
+  process.exit(1);
+}
+
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
 console.log(`AgentWatch is running. Open this link (it contains your access token):\n\n  ${server.url}#token=${server.token}\n`);
+
+if (server.phoneUrl) {
+  console.log(`Phone access: on at ${server.phoneUrl}. Pair a phone with the "Phone" button on the page.\n`);
+}
 
 try {
   console.log(

@@ -40,6 +40,11 @@ export interface TerminalEvents {
   prompt: [CodexPrompt | undefined];
 }
 
+/** A message as it will be typed: no control characters, so it cannot press keys of its own. */
+export function cleanMessage(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
+}
+
 export class Terminal extends EventEmitter<TerminalEvents> {
   readonly id = randomBytes(6).toString('hex');
   readonly startedAt = new Date().toISOString();
@@ -138,7 +143,7 @@ export class Terminal extends EventEmitter<TerminalEvents> {
 
   /** Type a message and press Enter. Control characters are removed so text cannot act as keys. */
   send(text: string): Promise<void> {
-    const clean = text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
+    const clean = cleanMessage(text);
     if (!clean) return Promise.resolve();
     this.sending = this.sending.then(async () => {
       this.write(this.bracketedPaste ? `\x1b[200~${clean}\x1b[201~` : clean.replace(/\n/g, ' '));

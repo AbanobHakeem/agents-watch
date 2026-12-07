@@ -2,12 +2,16 @@
 // transcripts can contain anything, including HTML.
 
 import { agentsToAnnounce } from './notify.js';
+import { setUpPhoneDialog } from './phone.js';
 import { openTerminal } from './terminal.js';
 import { buildTree } from './tree.js';
 
 const STAGES = ['spec', 'plan', 'implement', 'test', 'review', 'merge', 'merged'];
 const GATE_FRESH_MS = 7 * 24 * 60 * 60_000;
 const GROUP_KEY = 'aw-group';
+const DEVICE_KEY = 'aw-device';
+/** Only the phone listener is served over HTTPS. */
+const onPhone = location.protocol === 'https:';
 
 const STATUS_LABEL = {
   running: 'running',
@@ -53,6 +57,23 @@ function readToken() {
     return fromHash;
   }
   return sessionStorage.getItem('aw-token');
+}
+
+/** A phone swaps the code from the QR for its own token, and keeps that. */
+async function pairPhone() {
+  const code = new URLSearchParams(location.hash.slice(1)).get('pair');
+  if (!code) return localStorage.getItem(DEVICE_KEY);
+  history.replaceState(null, '', location.pathname);
+  const device = navigator.userAgent.match(/iPhone|iPad|Android/)?.[0] ?? 'Phone';
+  const res = await fetch('/api/pair', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, name: device }),
+  }).catch(() => undefined);
+  if (!res?.ok) return localStorage.getItem(DEVICE_KEY);
+  const issued = (await res.json()).token;
+  localStorage.setItem(DEVICE_KEY, issued);
+  return issued;
 }
 
 function el(tag, className, text) {
@@ -207,9 +228,9 @@ function cannotSend(a) {
   if (!a.terminalId) return 'AgentWatch did not start this agent, so it cannot type into it.';
   if (a.terminalExited) return 'This agent has exited.';
   if (approvals.some((r) => forAgent(r, a))) return 'It is waiting for your decision: see the request above.';
-  if (a.blocked) return 'It is asking a question: answer it in the Terminal tab.';
+  if (a.blocked) return `It is asking a question: answer it ${onPhone ? 'on the computer' : 'in the Terminal tab'}.`;
   if (a.id.startsWith('term:') && (a.source === 'claude' || a.source === 'codex')) {
-    return 'No session yet: type your first message in the Terminal tab.';
+    return `No session yet: type your first message ${onPhone ? 'on the computer' : 'in the Terminal tab'}.`;
   }
   return '';
 }
@@ -229,8 +250,9 @@ function renderControls(a) {
   goalEl.hidden = !a.goal;
   goalEl.textContent = a.goal ? `Goal: ${a.goal}` : '';
 
-  const available = { activity: true, plan: !!a.hasPlan, terminal: !!a.terminalId };
-  document.getElementById('tabs').hidden = !a.hasPlan && !a.terminalId;
+  // A phone never gets the terminal: typing there could do anything.
+  const available = { activity: true, plan: !!a.hasPlan, terminal: !!a.terminalId && !onPhone };
+  document.getElementById('tabs').hidden = !available.plan && !available.terminal;
   for (const b of document.querySelectorAll('#tabs button')) b.hidden = !available[b.dataset.view];
   showView(available[view] ? view : 'activity', a.terminalId);
   if (a.hasPlan && view === 'plan') void loadPlan(a);
@@ -601,9 +623,16 @@ function connect() {
     connEl.textContent = 'live';
     connEl.classList.add('live');
   });
-  source.addEventListener('error', () => {
+  source.addEventListener('error', async () => {
     connEl.textContent = 'reconnecting…';
     connEl.classList.remove('live');
+    if (!onPhone) return;
+    // Removed on the computer: forget the token and say so, instead of retrying for ever.
+    const res = await fetch('/api/agents', { headers: { Authorization: `Bearer ${token}` } }).catch(() => undefined);
+    if (res?.status !== 401) return;
+    source.close();
+    localStorage.removeItem(DEVICE_KEY);
+    showNotPaired();
   });
   source.addEventListener('snapshot', (e) => {
     agents.clear();
@@ -666,15 +695,35 @@ function connect() {
   });
 }
 
-token = readToken();
+function showNotPaired() {
+  agents.clear();
+  approvals = [];
+  tasks = new Map();
+  select(undefined);
+  renderRequests();
+  document.getElementById('empty').hidden = true;
+  document.getElementById('list').hidden = true;
+  document.getElementById('not-paired').hidden = false;
+  connEl.textContent = 'not connected';
+}
+
+// Scanning a new code while the page is open only changes the part after "#".
+if (onPhone) addEventListener('hashchange', () => location.reload());
+token = onPhone ? await pairPhone() : readToken();
 if (token) {
   connect();
-  newButton.hidden = false;
-  if ('Notification' in window) {
-    notifyButton.hidden = false;
-    renderNotifyButton();
+  // Starting agents, notifications and pairing stay on the computer.
+  if (!onPhone) {
+    newButton.hidden = false;
+    setUpPhoneDialog(token, post);
+    if ('Notification' in window) {
+      notifyButton.hidden = false;
+      renderNotifyButton();
+    }
   }
   setInterval(render, 5000); // keep the "Active" column fresh
+} else if (onPhone) {
+  showNotPaired();
 } else {
   document.getElementById('no-token').hidden = false;
   connEl.textContent = 'not connected';

@@ -11,7 +11,7 @@ const DETACH = '\x1d'; // Ctrl+]
 const NOT_RUNNING = 'AgentWatch is not running. Start it with: aw start';
 
 const USAGE = `Usage:
-  aw start                                 run AgentWatch and print the link to its page
+  aw start [--phone [address]]             run AgentWatch; --phone lets paired phones connect
   aw doctor                                check what works on this computer
   aw run [--role <name>] [--function <name>] [--parent <agent id>] <command> [arguments...]
   aw ls

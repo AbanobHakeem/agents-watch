@@ -5,7 +5,7 @@ One live view of every AI agent you are running: what each one is doing, how the
 - **Across vendors at once:** Claude Code, Codex, Antigravity and local models.
 - **Cross-platform:** Linux, Windows and macOS, with the phone as a remote control.
 
-**Status: phase 9 (in part) of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. Local models show up through a small proxy. Each branch is tracked as a task with a pipeline stage and an estimated cost. The desktop window and tray icon (phase 6) are not built yet. It installs as a package, but has only been run on Linux.
+**Status: phase 10 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. Local models show up through a small proxy. Each branch is tracked as a task with a pipeline stage and an estimated cost. The desktop window and tray icon (phase 6) are not built yet. It installs as a package and can be used from your phone, but has only been run on Linux.
 
 How a parent is found:
 
@@ -23,7 +23,7 @@ npm install
 npm start
 ```
 
-Open the link it prints. The link contains a random access token made at start; the service only listens on `127.0.0.1` and refuses requests without that token. Anyone who has the link can type into the agents it started, so do not share it. The page can only start Claude Code and Codex; starting other commands needs the token in `~/.agentwatch/service.json`, which only your user can read.
+Open the link it prints. The link contains a random access token made at start; the service only listens on `127.0.0.1` (unless you turn on [phone access](#use-it-from-your-phone)) and refuses requests without that token. Anyone who has the link can type into the agents it started, so do not share it. The page can only start Claude Code and Codex; starting other commands needs the token in `~/.agentwatch/service.json`, which only your user can read.
 
 ## Install it
 
@@ -37,6 +37,32 @@ aw start
 ```
 
 The `.tgz` file can be copied to another computer with Node.js and installed there with the same command. Run `aw hooks uninstall` before removing the package, so Claude Code is not left pointing at a file that is gone.
+
+## Use it from your phone
+
+Off unless you ask for it:
+
+```sh
+aw start --phone              # or: npm start -- --phone
+```
+
+Then press **Phone** on the page, **Pair a phone**, and scan the code with the phone's camera. Both must be on the same network.
+
+The first time, the phone warns that it does not know the certificate, because your computer made it itself. Before continuing, check that the SHA-256 fingerprint the phone shows is the one under the code.
+
+| A paired phone can | It cannot |
+|---|---|
+| See the agents, their activity and plans | Open an agent's terminal |
+| Approve and deny requests, and answer the two gates | Start new agents |
+| Message, interrupt and stop agents | Send messages starting with `!` or `/`, which run commands or change settings |
+| | Pair or remove phones |
+
+- **Remove** a phone from the same dialog; it is cut off at once.
+- It listens on one private network address, on port 7319 (`AW_PHONE_PORT`), over HTTPS. If there are several networks, name one: `--phone 192.168.1.20`.
+- **Never forward this port from your router or otherwise put it on the internet.** To reach it away from home, use a private network such as Tailscale or WireGuard and give `--phone` that address.
+- If your computer's address changes, pair again. A firewall may need to allow the port.
+- Making the certificate needs `openssl`, which macOS and Linux have and Git for Windows includes.
+- The phone is told about new requests only while the page is open on it. Push notifications are phase 11.
 
 ## Windows and macOS
 

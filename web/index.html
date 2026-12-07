@@ -16,10 +16,15 @@
     <span id="connection" class="conn">connecting…</span>
     <span id="models" class="conn" hidden></span>
     <span id="week" class="conn" hidden></span>
+    <button id="phone" type="button" hidden>Phone</button>
     <button id="group-by" type="button" aria-pressed="false">Group by task</button>
     <button id="notify" type="button" aria-pressed="false" hidden>Notifications: off</button>
     <button id="new-agent" type="button" hidden>+ New agent</button>
   </header>
+
+  <p id="not-paired" class="notice" hidden>
+    This phone is not paired. On the computer, press <b>Phone</b> on the AgentWatch page and scan the code.
+  </p>
 
   <p id="no-token" class="notice" hidden>
     No access token. Open the link printed in the terminal where AgentWatch is running.
@@ -75,6 +80,29 @@
       </form>
     </aside>
   </main>
+
+  <dialog id="phone-dialog">
+    <h2>Phone</h2>
+    <p id="phone-off" hidden>
+      Phone access is off. Stop AgentWatch and start it with <code>aw start --phone</code>
+      (or <code>npm start -- --phone</code>).
+    </p>
+    <div id="phone-on" hidden>
+      <p>A paired phone can watch your agents, answer their requests, message and stop them.</p>
+      <button id="phone-pair" type="button">Pair a phone</button>
+      <div id="phone-code" hidden>
+        <p>Scan this with the phone’s camera, on the same network. It works once, for 5 minutes.</p>
+        <svg id="phone-qr" role="img" aria-label="Pairing code"></svg>
+        <p class="sub">The phone will warn that it does not know this computer’s certificate. Continue only if
+          the SHA-256 fingerprint it shows is this one:</p>
+        <p id="phone-fingerprint" class="sub fingerprint"></p>
+      </div>
+      <h3>Paired phones</h3>
+      <ul id="phone-devices"></ul>
+    </div>
+    <p id="phone-error" class="error" role="alert"></p>
+    <div class="actions"><button type="button" id="phone-close">Close</button></div>
+  </dialog>
 
   <dialog id="new-dialog">
     <form id="new-form">

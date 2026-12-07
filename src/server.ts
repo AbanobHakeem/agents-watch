@@ -4,22 +4,28 @@
 //   - anything that acts (POST) needs it in the Authorization header, never in the URL
 //   - the page may only start the known agents; arbitrary commands need the `aw` command's token
 //   - requests from other origins, or with an unexpected Host header (DNS rebinding), are refused
+// Phone access is a second, encrypted listener on a private address, off unless asked for.
+// It accepts only paired devices' tokens, and only the few actions listed in PHONE_*.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import https from 'node:https';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import qrcode from 'qrcode-generator';
 import { Approvals } from './core/approvals.ts';
+import type { Devices } from './core/devices.ts';
 import { handleHook } from './core/hook-handler.ts';
 import { STAGES, type Stage } from './core/roles.ts';
 import type { Tasks } from './core/tasks.ts';
 import { DEFAULT_RULES, type Rule } from './core/rules.ts';
 import type { Store } from './core/store.ts';
-import type { Terminal, Terminals } from './core/terminals.ts';
+import { cleanMessage, type Terminal, type Terminals } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
+import type { Certificate } from './platform/certificate.ts';
 import { sign, signatureMatches } from './platform/hook-signature.ts';
 
 const WEB_DIR = new URL('../web/', import.meta.url);
@@ -37,12 +43,25 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
   '/tree.js': { file: 'tree.js', type: 'text/javascript; charset=utf-8' },
   '/notify.js': { file: 'notify.js', type: 'text/javascript; charset=utf-8' },
+  '/phone.js': { file: 'phone.js', type: 'text/javascript; charset=utf-8' },
   '/terminal.js': { file: 'terminal.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
   '/vendor/xterm.js': { file: vendor('@xterm/xterm', 'lib/xterm.js'), type: 'text/javascript; charset=utf-8' },
   '/vendor/xterm.css': { file: vendor('@xterm/xterm', 'css/xterm.css'), type: 'text/css; charset=utf-8' },
   '/vendor/addon-fit.js': { file: vendor('@xterm/addon-fit', 'lib/addon-fit.js'), type: 'text/javascript; charset=utf-8' },
 };
+
+/** What a paired phone may do. Everything else is refused, whatever is added later. */
+const PHONE_GET = /^\/api\/(stream|agents|agents\/[^/]+\/(events|plan))$/;
+const PHONE_POST = /^\/api\/(approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop)|tasks)$/;
+
+export interface PhoneOptions {
+  /** A private network address of this computer. */
+  host: string;
+  port: number;
+  certificate: Certificate;
+  devices: Devices;
+}
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -64,6 +83,8 @@ export interface ServerOptions {
   terminals?: Terminals;
   approvals?: Approvals;
   tasks?: Tasks;
+  /** Without it nothing outside this computer can connect. */
+  phone?: PhoneOptions;
   rules?: () => Rule[];
   /** Stop an agent AgentWatch did not start. Returns false when it cannot. */
   stopExternal?: (agent: Agent) => boolean;
@@ -73,6 +94,8 @@ export interface RunningServer {
   url: string;
   token: string;
   adminToken: string;
+  /** Where the phone connects, when phone access is on. */
+  phoneUrl?: string;
   close(): Promise<void>;
 }
 
@@ -97,6 +120,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const adminToken = opts.adminToken ?? crypto.randomBytes(32).toString('hex');
   const { store, terminals } = opts;
   let allowedHosts = new Set<string>();
+  const { phone } = opts;
+  let phoneHost = '';
   const attached = new WeakSet<Terminal>();
   const approvals = opts.approvals ?? new Approvals();
   const rules = opts.rules ?? (() => DEFAULT_RULES);
@@ -108,13 +133,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.end(JSON.stringify(body));
   };
 
-  const server = http.createServer(async (req, res) => {
+  const handler = (fromPhone: boolean) => async (req: http.IncomingMessage, res: http.ServerResponse) => {
     try {
       // Host check stops DNS-rebinding pages from reaching us under another name.
-      if (!req.headers.host || !allowedHosts.has(req.headers.host)) return send(res, 421, { error: 'bad host' });
+      const host = req.headers.host;
+      if (!host || !(fromPhone ? host === phoneHost : allowedHosts.has(host))) return send(res, 421, { error: 'bad host' });
       const origin = req.headers.origin;
-      if (origin && !allowedHosts.has(origin.replace(/^http:\/\//, ''))) {
-        return send(res, 403, { error: 'bad origin' });
+      if (origin) {
+        const ours = fromPhone ? origin === `https://${phoneHost}` : allowedHosts.has(origin.replace(/^http:\/\//, ''));
+        if (!ours) return send(res, 403, { error: 'bad origin' });
       }
       if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
 
@@ -134,16 +161,30 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' });
 
-      // The hook proves it knows the token by signing, so it has its own check.
-      if (url.pathname === '/api/hook' && req.method === 'POST') return await hook(req, res);
+      // The hook proves it knows the token by signing, so it has its own check. It is local only.
+      if (url.pathname === '/api/hook' && req.method === 'POST' && !fromPhone) return await hook(req, res);
+      if (url.pathname === '/api/pair' && req.method === 'POST' && fromPhone) return await pair(req, res);
 
       // EventSource cannot set headers, so reading may also take the token from the query string.
       const bearer = req.headers.authorization?.replace(/^Bearer /, '');
       const given = bearer ?? (req.method === 'GET' ? url.searchParams.get('token') : undefined);
-      const admin = tokensMatch(given, adminToken);
-      if (!admin && !tokensMatch(given, token)) return send(res, 401, { error: 'missing or wrong token' });
+      // The computer's own tokens do not work from the network, and a phone's does not work here.
+      const device = fromPhone ? phone!.devices.verify(given) : undefined;
+      const admin = !fromPhone && tokensMatch(given, adminToken);
+      if (fromPhone ? !device : !admin && !tokensMatch(given, token)) {
+        return send(res, 401, { error: 'missing or wrong token' });
+      }
+      if (fromPhone && !(req.method === 'GET' ? PHONE_GET : PHONE_POST).test(url.pathname)) {
+        return send(res, 403, { error: 'not available from a phone' });
+      }
 
-      if (req.method === 'POST') return await act(req, res, url.pathname, admin);
+      if (req.method === 'POST') return await act(req, res, url.pathname, admin, fromPhone);
+
+      if (url.pathname === '/api/phone') {
+        // Pairing and removing devices is for the person at the page, not for the token on disk.
+        if (admin) return send(res, 403, { error: 'open the AgentWatch page' });
+        return send(res, 200, phone ? { url: `https://${phoneHost}/`, fingerprint: phone.certificate.fingerprint, devices: phone.devices.list() } : {});
+      }
 
       if (url.pathname === '/api/terminals') return send(res, 200, (terminals?.list() ?? []).map(describe));
       const output = url.pathname.match(/^\/api\/terminals\/([0-9a-f]+)\/stream$/);
@@ -172,7 +213,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return send(res, 200, { text: text.slice(0, MAX_PLAN) });
       }
 
-      if (url.pathname === '/api/stream') return stream(req, res);
+      if (url.pathname === '/api/stream') return stream(req, res, device);
 
       return send(res, 404, { error: 'not found' });
     } catch (err) {
@@ -181,7 +222,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!res.headersSent) send(res, 500, { error: 'internal error' });
       else res.end();
     }
-  });
+  };
+
+  const server = http.createServer(handler(false));
+  const phoneServer = phone && https.createServer({ key: phone.certificate.key, cert: phone.certificate.cert }, handler(true));
+
+  async function pair(req: http.IncomingMessage, res: http.ServerResponse) {
+    const body = parseObject(await readText(req, 1024));
+    const issued = phone!.devices.redeem(String(body.code ?? ''), String(body.name ?? ''));
+    if (!issued) return send(res, 401, { error: 'that code is wrong, used or too old: make a new one' });
+    return send(res, 201, { token: issued });
+  }
 
   const describe = (t: Terminal) => ({
     id: t.id,
@@ -228,8 +279,33 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.end(reply);
   }
 
-  async function act(req: http.IncomingMessage, res: http.ServerResponse, pathname: string, admin: boolean) {
+  async function act(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    pathname: string,
+    admin: boolean,
+    fromPhone: boolean,
+  ) {
     const body = parseObject(await readText(req, MAX_BODY));
+
+    if (pathname === '/api/phone/pair' || pathname === '/api/phone/revoke') {
+      if (admin) return send(res, 403, { error: 'open the AgentWatch page' });
+      if (!phone) return send(res, 409, { error: 'phone access is off. Start AgentWatch with: aw start --phone' });
+      if (pathname === '/api/phone/revoke') {
+        if (!phone.devices.revoke(String(body.id))) return send(res, 404, { error: 'no such device' });
+        return send(res, 200, {});
+      }
+      const { code, expiresAt } = phone.devices.startPairing();
+      const link = `https://${phoneHost}/#pair=${code}`;
+      const qr = qrcode(0, 'M');
+      qr.addData(link);
+      qr.make();
+      const size = qr.getModuleCount();
+      const rows = Array.from({ length: size }, (_, r) =>
+        Array.from({ length: size }, (_, c) => (qr.isDark(r, c) ? '1' : '0')).join(''),
+      );
+      return send(res, 200, { link, expiresAt, rows });
+    }
 
     const answered = pathname.match(/^\/api\/approvals\/([0-9a-f]+)$/);
     if (answered) {
@@ -311,6 +387,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       live.interrupt();
       return send(res, 200, {});
     }
+    // In Claude Code and Codex these start a shell command or change settings, past every approval.
+    if (fromPhone && /^[!/]/.test(cleanMessage(text('text') ?? ''))) {
+      return send(res, 403, { error: 'commands starting with ! or / can only be typed on the computer' });
+    }
     // Typing into a question would answer it, possibly approving something by accident.
     if (agent.blocked || live.prompt || approvals.has(agent.id)) return send(res, 409, { error: 'it is asking a question: answer it in the terminal' });
     if (agent.id.startsWith('term:') && (agent.source === 'claude' || agent.source === 'codex')) {
@@ -342,13 +422,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
   }
 
-  function stream(req: http.IncomingMessage, res: http.ServerResponse) {
+  function stream(req: http.IncomingMessage, res: http.ServerResponse, device?: string) {
     res.writeHead(200, {
       ...SECURITY_HEADERS,
       'Content-Type': 'text/event-stream',
       Connection: 'keep-alive',
     });
     const write = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    // A removed phone is cut off at once, not at its next request.
+    const onRevoked = (id: string) => void (id === device && res.destroy());
+    if (device) phone!.devices.on('revoked', onRevoked);
+    write('me', { phone: !!device });
     write('snapshot', store.list());
     write('approvals', approvals.list());
     write('models', store.models);
@@ -371,6 +455,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
     req.on('close', () => {
       clearInterval(ping);
+      phone?.devices.off('revoked', onRevoked);
       store.off('agent', onAgent);
       store.off('removed', onRemoved);
       store.off('event', onEvent);
@@ -389,14 +474,25 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const { port } = server.address() as AddressInfo;
   allowedHosts = new Set([`${host}:${port}`, `localhost:${port}`]);
 
+  if (phone) {
+    await new Promise<void>((resolve, reject) => {
+      phoneServer!.once('error', reject);
+      phoneServer!.listen(phone.port, phone.host, resolve);
+    });
+    phoneHost = `${phone.host}:${(phoneServer!.address() as AddressInfo).port}`;
+  }
+
   return {
     url: `http://${host}:${port}/`,
     token,
     adminToken,
-    close: () =>
-      new Promise((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
+    phoneUrl: phone && `https://${phoneHost}/`,
+    close: async () => {
+      for (const s of [server, phoneServer]) {
+        if (!s) continue;
+        s.closeAllConnections();
+        await new Promise((resolve) => s.close(resolve));
+      }
+    },
   };
 }
