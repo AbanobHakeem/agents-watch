@@ -68,6 +68,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
 
+      if (url.pathname === '/favicon.ico') {
+        res.writeHead(204, SECURITY_HEADERS);
+        return res.end();
+      }
+
       const asset = STATIC_FILES[url.pathname];
       if (asset) {
         const body = await fs.readFile(new URL(asset.file, WEB_DIR));

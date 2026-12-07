@@ -197,7 +197,11 @@ export class ClaudeAdapter {
   }
 
   private renderAll(): void {
-    for (const state of this.sessions.values()) this.render(state);
+    for (const state of this.sessions.values()) {
+      // Backstop for missed file events (Windows can delay them while the writer holds the file open).
+      if (state.loaded) void state.tail?.read();
+      this.render(state);
+    }
   }
 
   private render(state: SessionState): void {

@@ -18,6 +18,7 @@
   </p>
 
   <main>
+    <section id="list">
     <table id="agents">
       <thead>
         <tr>
@@ -33,6 +34,18 @@
       <tbody></tbody>
     </table>
     <p id="empty" class="notice" hidden>No agents found yet.</p>
+    </section>
+
+    <aside id="detail" hidden>
+      <div class="detail-head">
+        <div>
+          <h2 id="detail-title"></h2>
+          <p id="detail-meta" class="sub"></p>
+        </div>
+        <button id="detail-close" type="button">Close</button>
+      </div>
+      <ol id="feed" aria-live="polite"></ol>
+    </aside>
   </main>
 </body>
 </html>

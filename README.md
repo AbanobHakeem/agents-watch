@@ -5,7 +5,9 @@ One live view of every AI agent you are running: what each one is doing, how the
 - **Across vendors at once:** Claude Code, Codex, Antigravity and local models.
 - **Cross-platform:** Linux, Windows and macOS, with the phone as a remote control.
 
-**Status: phase 1 of the [build order](PLAN.md#build-order).** It lists live Claude Code sessions in the browser: status, project, title, model, last action and context size, updated as they work. Codex and the other tools come next.
+**Status: phase 2 of the [build order](PLAN.md#build-order).** It lists Claude Code and Codex sessions in the browser: status, project, title, model, last action and context size, updated as they work. Click an agent to follow its activity live.
+
+Codex does not record which process owns a session, so a Codex session counts as alive while any Codex process is running. Codex sessions are listed for 24 hours after their last activity.
 
 ## Run it
 

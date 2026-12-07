@@ -3,6 +3,7 @@
 // anything not understood is skipped, never thrown.
 
 import type { EventKind, Status, TokenTotals } from '../core/types.ts';
+import { baseName, oneLine } from './text.ts';
 
 /** ~/.claude/sessions/<pid>.json, one per running session. */
 export interface ClaudeSessionFile {
@@ -40,17 +41,6 @@ export interface ParsedLine {
   messageId?: string;
   usage?: TokenTotals;
   events: ParsedEvent[];
-}
-
-const MAX_SUMMARY = 160;
-
-export function oneLine(text: string, max = MAX_SUMMARY): string {
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > max ? line.slice(0, max - 1) + '…' : line;
-}
-
-function baseName(p: unknown): string {
-  return typeof p === 'string' ? (p.split(/[\\/]/).at(-1) ?? p) : '';
 }
 
 /** "Bash: npm test", "Edit User.php", "Grep invoice" and so on. */

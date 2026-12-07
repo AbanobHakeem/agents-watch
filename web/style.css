@@ -45,7 +45,9 @@ h1 { font-size: 16px; margin: 0; }
 .conn { color: var(--muted); font-size: 12px; }
 .conn.live::before { content: "● "; color: var(--running); }
 
-main { padding: 8px 20px 24px; overflow-x: auto; }
+main { display: flex; align-items: flex-start; gap: 20px; padding: 8px 20px 24px; }
+#list { flex: 1; min-width: 0; overflow-x: auto; }
+[hidden] { display: none !important; }
 
 table { width: 100%; border-collapse: collapse; }
 
@@ -65,7 +67,8 @@ td {
   vertical-align: top;
 }
 
-tbody tr:hover { background: var(--row-hover); }
+tbody tr { cursor: pointer; }
+tbody tr:hover, tbody tr.selected { background: var(--row-hover); }
 tr.finished td { color: var(--muted); }
 
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -97,3 +100,53 @@ tr.finished td { color: var(--muted); }
 
 .notice { color: var(--muted); padding: 20px; }
 
+
+/* The list narrows when the panel is open: the panel already shows the last actions. */
+.with-detail :is(th, td):is(:nth-child(5), :nth-child(6)) { display: none; }
+
+#detail {
+  position: sticky;
+  top: 8px;
+  display: flex;
+  flex-direction: column;
+  width: 42%;
+  max-height: calc(100vh - 80px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.detail-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+h2 { font-size: 14px; margin: 0; }
+.detail-head p { margin: 2px 0 0; }
+
+button {
+  align-self: flex-start;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+#feed { margin: 0; padding: 6px 0; overflow-y: auto; list-style: none; }
+#feed li { display: flex; gap: 10px; padding: 3px 14px; overflow-wrap: anywhere; }
+#feed time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+#feed .user { font-weight: 600; }
+#feed .thinking, #feed .tool_result, #feed .finished { color: var(--muted); }
+#feed .tool_call { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+#feed .error { color: var(--waiting); }
+
+@media (max-width: 900px) {
+  main { flex-direction: column; }
+  #list, #detail { width: 100%; }
+  #detail { position: static; order: -1; max-height: 60vh; }
+}

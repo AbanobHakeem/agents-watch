@@ -1,4 +1,4 @@
-// AgentWatch list view. All agent text goes through textContent, never innerHTML:
+// AgentWatch list view and activity feed. All agent text goes through textContent, never innerHTML:
 // transcripts can contain anything, including HTML.
 
 const STATUS_ORDER = { waiting: 0, running: 1, unknown: 2, idle: 3, finished: 4 };
@@ -18,7 +18,12 @@ const SOURCE_LABEL = {
   unknown: 'Unknown',
 };
 
+const MAX_FEED = 200;
+
 const agents = new Map();
+let token;
+let selectedId;
+let feed = [];
 const tbody = document.querySelector('#agents tbody');
 const connEl = document.getElementById('connection');
 
@@ -38,6 +43,7 @@ function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text != null) node.textContent = text;
+  node.dir = 'auto'; // transcripts may be right-to-left, e.g. Arabic
   return node;
 }
 
@@ -64,8 +70,10 @@ function render() {
   document.getElementById('empty').hidden = list.length > 0;
 
   const rows = list.map((a) => {
-    const tr = el('tr', a.status);
+    const tr = el('tr', a.id === selectedId ? `${a.status} selected` : a.status);
     tr.title = a.cwd ?? '';
+    tr.dataset.id = a.id;
+    tr.tabIndex = 0;
 
     const status = el('td', 'status');
     status.append(el('span', `dot ${a.status}`), STATUS_LABEL[a.status] ?? a.status);
@@ -84,10 +92,94 @@ function render() {
     );
     return tr;
   });
+  // Rows are rebuilt on every update, so put keyboard focus back where it was.
+  const focused = document.activeElement?.dataset?.id;
   tbody.replaceChildren(...rows);
+  if (focused) rows.find((r) => r.dataset.id === focused)?.focus();
+  renderDetailHead();
 }
 
-function connect(token) {
+function renderDetailHead() {
+  const a = agents.get(selectedId);
+  if (!a) return;
+  document.getElementById('detail-title').textContent = a.title ?? 'Untitled';
+  document.getElementById('detail-meta').textContent = [
+    SOURCE_LABEL[a.source] ?? a.source,
+    a.project,
+    STATUS_LABEL[a.status] ?? a.status,
+    a.tokens?.output ? `${kTokens(a.tokens.output)} tokens out` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+const feedEl = document.getElementById('feed');
+
+function feedRow(e) {
+  const li = el('li', e.kind);
+  const time = new Date(e.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  li.append(el('time', '', time), el('span', '', e.summary));
+  return li;
+}
+
+function renderFeed() {
+  feedEl.replaceChildren(...feed.map(feedRow));
+  feedEl.scrollTop = feedEl.scrollHeight;
+}
+
+function addToFeed(e) {
+  // Follow the newest line only if the reader has not scrolled up.
+  const follow = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 40;
+  feed.push(e);
+  feedEl.append(feedRow(e));
+  if (feed.length > MAX_FEED) {
+    feed.shift();
+    feedEl.firstChild?.remove();
+  }
+  if (follow) feedEl.scrollTop = feedEl.scrollHeight;
+}
+
+const eventKey = (e) => `${e.time}|${e.kind}|${e.summary}`;
+
+async function loadHistory(id) {
+  const res = await fetch(`/api/agents/${encodeURIComponent(id)}/events`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok || id !== selectedId) return;
+  const history = await res.json();
+  if (id !== selectedId) return;
+  // Lines that arrived over the stream while we were fetching may or may not be in the reply.
+  const known = new Set(history.map(eventKey));
+  feed = [...history, ...feed.filter((e) => !known.has(eventKey(e)))].slice(-MAX_FEED);
+  renderFeed();
+}
+
+function select(id) {
+  selectedId = id;
+  feed = [];
+  renderFeed();
+  document.getElementById('detail').hidden = !id;
+  document.body.classList.toggle('with-detail', !!id);
+  render();
+  if (id) void loadHistory(id);
+}
+
+tbody.addEventListener('click', (e) => {
+  const row = e.target.closest('tr');
+  if (row) select(row.dataset.id);
+});
+tbody.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.id) {
+    e.preventDefault();
+    select(e.target.dataset.id);
+  }
+});
+document.getElementById('detail-close').addEventListener('click', () => select(undefined));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && selectedId) select(undefined);
+});
+
+function connect() {
   const source = new EventSource(`/api/stream?token=${encodeURIComponent(token)}`);
 
   source.addEventListener('open', () => {
@@ -101,22 +193,31 @@ function connect(token) {
   source.addEventListener('snapshot', (e) => {
     agents.clear();
     for (const a of JSON.parse(e.data)) agents.set(a.id, a);
-    render();
+    // After a reconnect the feed may have missed lines.
+    if (selectedId && !agents.has(selectedId)) select(undefined);
+    else if (selectedId) select(selectedId);
+    else render();
   });
   source.addEventListener('agent', (e) => {
     const a = JSON.parse(e.data);
     agents.set(a.id, a);
     render();
   });
+  source.addEventListener('event', (e) => {
+    const event = JSON.parse(e.data);
+    if (event.agentId === selectedId) addToFeed(event);
+  });
   source.addEventListener('removed', (e) => {
-    agents.delete(JSON.parse(e.data).id);
-    render();
+    const { id } = JSON.parse(e.data);
+    agents.delete(id);
+    if (id === selectedId) select(undefined);
+    else render();
   });
 }
 
-const token = readToken();
+token = readToken();
 if (token) {
-  connect(token);
+  connect();
   setInterval(render, 5000); // keep the "Active" column fresh
 } else {
   document.getElementById('no-token').hidden = false;
