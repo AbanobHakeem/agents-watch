@@ -1,0 +1,25 @@
+{
+  "name": "agentwatch",
+  "version": "0.1.0",
+  "description": "One live view of every AI agent on your machines",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
+    "typecheck": "tsc",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "chokidar": "^4.0.3",
+    "systeminformation": "^5.33.32"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  }
+}

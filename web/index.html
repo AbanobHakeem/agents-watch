@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentWatch</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>AgentWatch</h1>
+    <span id="connection" class="conn">connecting…</span>
+  </header>
+
+  <p id="no-token" class="notice" hidden>
+    No access token. Open the link printed in the terminal where AgentWatch is running.
+  </p>
+
+  <main>
+    <table id="agents">
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>Agent</th>
+          <th>Project</th>
+          <th>Title</th>
+          <th>Last action</th>
+          <th class="num">Context</th>
+          <th class="num">Active</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <p id="empty" class="notice" hidden>No agents found yet.</p>
+  </main>
+</body>
+</html>

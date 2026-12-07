@@ -1,0 +1,175 @@
+// Pure translation of Claude Code's files into the common shape.
+// These formats are internal to Claude Code and change between versions:
+// anything not understood is skipped, never thrown.
+
+import type { EventKind, Status, TokenTotals } from '../core/types.ts';
+
+/** ~/.claude/sessions/<pid>.json, one per running session. */
+export interface ClaudeSessionFile {
+  pid: number;
+  sessionId: string;
+  cwd?: string;
+  startedAt?: number;
+  name?: string;
+  status?: string;
+  kind?: string;
+  entrypoint?: string;
+  updatedAt?: number;
+}
+
+export function parseSessionFile(text: string): ClaudeSessionFile | undefined {
+  try {
+    const d = JSON.parse(text);
+    if (typeof d?.pid !== 'number' || typeof d?.sessionId !== 'string') return undefined;
+    return d as ClaudeSessionFile;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface ParsedEvent {
+  kind: EventKind;
+  summary: string;
+}
+
+export interface ParsedLine {
+  time?: string;
+  title?: string;
+  model?: string;
+  /** Usage is repeated on every line of a split assistant message; dedupe by this id. */
+  messageId?: string;
+  usage?: TokenTotals;
+  events: ParsedEvent[];
+}
+
+const MAX_SUMMARY = 160;
+
+export function oneLine(text: string, max = MAX_SUMMARY): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > max ? line.slice(0, max - 1) + '…' : line;
+}
+
+function baseName(p: unknown): string {
+  return typeof p === 'string' ? (p.split(/[\\/]/).at(-1) ?? p) : '';
+}
+
+/** "Bash: npm test", "Edit User.php", "Grep invoice" and so on. */
+export function describeToolCall(name: string, input: Record<string, unknown> = {}): string {
+  const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');
+  switch (name) {
+    case 'Bash':
+      return oneLine(`Bash: ${str('command')}`);
+    case 'Read':
+    case 'Write':
+    case 'Edit':
+    case 'NotebookEdit':
+      return oneLine(`${name} ${baseName(input.file_path ?? input.notebook_path)}`);
+    case 'Grep':
+    case 'Glob':
+      return oneLine(`${name} ${str('pattern')}`);
+    case 'WebFetch':
+      return oneLine(`WebFetch ${str('url')}`);
+    case 'WebSearch':
+      return oneLine(`WebSearch ${str('query')}`);
+    case 'Agent':
+    case 'Task':
+      return oneLine(`Subagent: ${str('description') || str('subagent_type')}`);
+    default:
+      return oneLine(name);
+  }
+}
+
+function usageOf(u: Record<string, unknown> | undefined): TokenTotals | undefined {
+  if (!u) return undefined;
+  const n = (k: string) => (typeof u[k] === 'number' ? (u[k] as number) : 0);
+  return {
+    input: n('input_tokens'),
+    output: n('output_tokens'),
+    cacheRead: n('cache_read_input_tokens'),
+    cacheWrite: n('cache_creation_input_tokens'),
+  };
+}
+
+type Block = { type?: string; [k: string]: unknown };
+
+export function parseTranscriptLine(line: string): ParsedLine | undefined {
+  let d: any;
+  try {
+    d = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (!d || typeof d !== 'object') return undefined;
+
+  const out: ParsedLine = { events: [] };
+  if (typeof d.timestamp === 'string') out.time = d.timestamp;
+
+  if (d.type === 'ai-title' && typeof d.aiTitle === 'string') {
+    out.title = d.aiTitle;
+    return out;
+  }
+
+  if (d.type === 'user' && !d.isMeta) {
+    const content = d.message?.content;
+    if (typeof content === 'string') {
+      if (content.trim()) out.events.push({ kind: 'user', summary: oneLine(content) });
+    } else if (Array.isArray(content)) {
+      for (const b of content as Block[]) {
+        if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+          out.events.push({ kind: 'user', summary: oneLine(b.text) });
+        } else if (b.type === 'tool_result') {
+          out.events.push(
+            b.is_error
+              ? { kind: 'error', summary: 'Tool failed' }
+              : { kind: 'tool_result', summary: 'Tool finished' },
+          );
+        }
+      }
+    }
+    return out;
+  }
+
+  if (d.type === 'assistant') {
+    const m = d.message ?? {};
+    if (typeof m.model === 'string' && !m.model.startsWith('<')) out.model = m.model;
+    if (typeof m.id === 'string') out.messageId = m.id;
+    out.usage = usageOf(m.usage);
+    for (const b of (Array.isArray(m.content) ? m.content : []) as Block[]) {
+      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+        out.events.push({ kind: 'assistant', summary: oneLine(b.text) });
+      } else if (b.type === 'thinking') {
+        out.events.push({ kind: 'thinking', summary: 'Thinking' });
+      } else if (b.type === 'tool_use' && typeof b.name === 'string') {
+        out.events.push({
+          kind: 'tool_call',
+          summary: describeToolCall(b.name, (b.input ?? {}) as Record<string, unknown>),
+        });
+      }
+    }
+    return out;
+  }
+
+  return out;
+}
+
+const WAITING_WINDOW_MS = 10 * 60_000;
+
+/**
+ * Status from the two signals in PLAN.md: is the process alive, and what happened last.
+ * Claude Code writes "busy" or "idle" into its session file; "idle" means its turn ended.
+ */
+export function claudeStatus(opts: {
+  alive: boolean;
+  sessionStatus?: string;
+  lastEventAt?: string;
+  now?: number;
+}): Status {
+  if (!opts.alive) return 'finished';
+  if (opts.sessionStatus === 'busy') return 'running';
+  if (opts.sessionStatus === 'idle') {
+    const last = opts.lastEventAt ? Date.parse(opts.lastEventAt) : NaN;
+    const now = opts.now ?? Date.now();
+    return Number.isFinite(last) && now - last > WAITING_WINDOW_MS ? 'idle' : 'waiting';
+  }
+  return 'unknown';
+}

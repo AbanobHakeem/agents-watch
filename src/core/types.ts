@@ -1,0 +1,55 @@
+// The common shape every adapter produces. See PLAN.md, "The common shape".
+
+export type Source = 'claude' | 'codex' | 'antigravity' | 'cursor' | 'local' | 'unknown';
+
+export type Status = 'running' | 'waiting' | 'idle' | 'finished' | 'unknown';
+
+export interface TokenTotals {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface Agent {
+  id: string;
+  source: Source;
+  status: Status;
+  pid?: number;
+  cwd?: string;
+  /** Short project name, usually the last folder of cwd. */
+  project?: string;
+  model?: string;
+  title?: string;
+  parentId?: string;
+  startedAt?: string;
+  lastEventAt?: string;
+  /** Summary of the most recent event, for the list view. */
+  lastAction?: string;
+  tokens: TokenTotals;
+  /** Size of the conversation the model saw on its latest turn. */
+  contextTokens?: number;
+  /** How the agent was started, e.g. "claude-vscode" or "cli". */
+  entrypoint?: string;
+}
+
+export type EventKind =
+  | 'user'
+  | 'assistant'
+  | 'thinking'
+  | 'tool_call'
+  | 'tool_result'
+  | 'finished'
+  | 'error';
+
+export interface AgentEvent {
+  agentId: string;
+  time: string;
+  kind: EventKind;
+  /** One line, e.g. "Edit app/Models/User.php" or "Bash: php artisan test". */
+  summary: string;
+}
+
+export function emptyTokens(): TokenTotals {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+}
