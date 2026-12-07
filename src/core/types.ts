@@ -35,6 +35,11 @@ export interface Agent {
   contextTokens?: number;
   /** How the agent was started, e.g. "claude-vscode" or "cli". */
   entrypoint?: string;
+  /** Set when AgentWatch started this agent and owns its terminal. */
+  terminalId?: string;
+  terminalExited?: boolean;
+  /** What the agent is asking you, when its tool says so. Messages are held back meanwhile. */
+  blocked?: string;
 }
 
 export type EventKind =

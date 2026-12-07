@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+// `aw`: start an agent inside AgentWatch and use it from this terminal as usual.
+// The agent belongs to the service, so closing this window does not stop it.
+
+import http from 'node:http';
+import { readServiceFile, type ServiceFile } from './platform/runtime.ts';
+
+const DETACH = '\x1d'; // Ctrl+]
+
+const USAGE = `Usage:
+  aw run [--role <name>] [--parent <agent id>] <command> [arguments...]
+  aw ls
+  aw attach <terminal id>
+
+Examples:
+  aw run claude
+  aw run --role reviewer codex
+
+While attached, Ctrl+] leaves the agent running and returns to your shell.`;
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+function request(service: ServiceFile, method: string, pathname: string, body?: unknown): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { Authorization: `Bearer ${service.adminToken}` };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const req = http.request(new URL(pathname, service.url), { method, headers }, (res) => {
+      let text = '';
+      res.on('data', (c) => (text += c));
+      res.on('end', () => {
+        const data = JSON.parse(text || '{}');
+        if ((res.statusCode ?? 500) >= 400) reject(new Error(data.error ?? `HTTP ${res.statusCode}`));
+        else resolve(data);
+      });
+    });
+    req.on('error', () => reject(new Error('AgentWatch is not running. Start it with: npm start')));
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+}
+
+const size = () => ({ cols: process.stdout.columns || 100, rows: process.stdout.rows || 30 });
+
+function attach(service: ServiceFile, id: string): void {
+  let pending = '';
+  let sending = false;
+
+  // One request at a time, so keystrokes arrive in the order they were typed.
+  const flush = async () => {
+    if (sending) return;
+    sending = true;
+    while (pending) {
+      const data = pending.slice(0, 16_000);
+      pending = pending.slice(data.length);
+      await request(service, 'POST', `/api/terminals/${id}/input`, { data }).catch(() => {});
+    }
+    sending = false;
+  };
+
+  const resize = () => void request(service, 'POST', `/api/terminals/${id}/resize`, size()).catch(() => {});
+
+  const restore = () => {
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
+    process.stdin.pause();
+  };
+  const leave = (code: number, message: string) => {
+    restore();
+    // Undo modes the agent's screen may have left on in this terminal.
+    process.stdout.write('\x1b[?2004l\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1006l\x1b[<u');
+    console.log(`\n[aw] ${message}`);
+    process.exit(code);
+  };
+
+  const url = new URL(`/api/terminals/${id}/stream`, service.url);
+  const req = http.request(url, { headers: { Authorization: `Bearer ${service.adminToken}` } }, (res) => {
+    if (res.statusCode !== 200) leave(1, 'no such terminal');
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (data: string) => {
+      if (data === DETACH) leave(0, `detached. The agent keeps running: aw attach ${id}`);
+      pending += data;
+      void flush();
+    });
+    process.stdout.on('resize', resize);
+    resize();
+
+    let buffer = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk: string) => {
+      buffer += chunk;
+      let end: number;
+      while ((end = buffer.indexOf('\n\n')) !== -1) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const type = block.match(/^event: (.*)$/m)?.[1];
+        const raw = block.match(/^data: (.*)$/m)?.[1];
+        if (!type || raw === undefined) continue;
+        const data = JSON.parse(raw);
+        if (type === 'replay') process.stdout.write(data.data);
+        else if (type === 'data') process.stdout.write(data);
+        else if (type === 'exit') leave(data.code, `exited with code ${data.code}`);
+      }
+    });
+    res.on('end', () => leave(1, 'AgentWatch stopped'));
+  });
+  req.on('error', () => leave(1, 'lost the connection to AgentWatch'));
+  req.end();
+}
+
+async function main(argv: string[]): Promise<void> {
+  const [verb, ...rest] = argv;
+  if (!verb || verb === '--help' || verb === '-h') return console.log(USAGE);
+  const service = readServiceFile() ?? fail('AgentWatch is not running. Start it with: npm start');
+
+  if (verb === 'ls') {
+    const list = await request(service, 'GET', '/api/terminals');
+    for (const t of list) {
+      console.log(`${t.id}  ${t.exitCode === undefined ? 'running' : 'exited '}  ${t.command}  ${t.cwd}`);
+    }
+    if (!list.length) console.log('No agents were started through AgentWatch.');
+    return;
+  }
+
+  if (verb === 'attach') return attach(service, rest[0] ?? fail(USAGE));
+  if (verb !== 'run') fail(USAGE);
+
+  const options: Record<string, string> = {};
+  while (rest[0]?.startsWith('--')) {
+    const name = rest.shift()!.slice(2);
+    if (name !== 'role' && name !== 'parent') fail(USAGE);
+    options[name] = rest.shift() ?? fail(USAGE);
+  }
+  const [command, ...args] = rest;
+  if (!command) fail(USAGE);
+  const terminal = await request(service, 'POST', '/api/terminals', {
+    command,
+    args,
+    cwd: process.cwd(),
+    ...size(),
+    ...options,
+  });
+  attach(service, terminal.id);
+}
+
+main(process.argv.slice(2)).catch((err) => fail((err as Error).message));

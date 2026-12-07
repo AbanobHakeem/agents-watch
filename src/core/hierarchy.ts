@@ -19,7 +19,8 @@ export interface ProcessTree {
  * thread only when exactly one thread was created as it started and no other process fits it.
  */
 export function matchCodexProcesses(agents: Agent[], tree: ProcessTree): Map<number, string> {
-  const threads = agents.filter((a) => a.source === 'codex' && a.startedAt && !a.parentId);
+  // Codex subagent threads carry a role and have no process of their own.
+  const threads = agents.filter((a) => a.source === 'codex' && a.startedAt && !a.role && !a.id.startsWith('term:'));
   const claims = new Map<string, number[]>();
   for (const proc of tree.agents.values()) {
     if (agentSourceOf(proc) !== 'codex') continue;
@@ -38,6 +39,7 @@ export function matchCodexProcesses(agents: Agent[], tree: ProcessTree): Map<num
 export function findProcessParents(agents: Agent[], tree: ProcessTree): Array<[child: string, parent: string]> {
   const owners = matchCodexProcesses(agents, tree);
   for (const a of agents) if (a.pid && a.status !== 'finished') owners.set(a.pid, a.id);
+
 
   const links: Array<[string, string]> = [];
   for (const [pid, id] of owners) {

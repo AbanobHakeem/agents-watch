@@ -13,6 +13,8 @@ export interface ClaudeSessionFile {
   startedAt?: number;
   name?: string;
   status?: string;
+  /** Present while status is "waiting": what Claude is asking for. */
+  waitingFor?: string;
   kind?: string;
   entrypoint?: string;
   updatedAt?: number;
@@ -176,6 +178,8 @@ export function claudeStatus(opts: {
 }): Status {
   if (!opts.alive) return 'finished';
   if (opts.sessionStatus === 'busy') return 'running';
+  // Blocked on a question or a permission prompt.
+  if (opts.sessionStatus === 'waiting') return 'waiting';
   if (opts.sessionStatus === 'idle') {
     const last = opts.lastEventAt ? Date.parse(opts.lastEventAt) : NaN;
     const now = opts.now ?? Date.now();

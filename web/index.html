@@ -4,13 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AgentWatch</title>
+  <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/style.css">
+  <script src="/vendor/xterm.js" defer></script>
+  <script src="/vendor/addon-fit.js" defer></script>
   <script src="/app.js" type="module"></script>
 </head>
 <body>
   <header>
     <h1>AgentWatch</h1>
     <span id="connection" class="conn">connecting…</span>
+    <button id="new-agent" type="button" hidden>+ New agent</button>
   </header>
 
   <p id="no-token" class="notice" hidden>
@@ -43,8 +47,44 @@
         </div>
         <button id="detail-close" type="button">Close</button>
       </div>
+      <div id="tabs" role="group" aria-label="View" hidden>
+        <button type="button" data-view="activity">Activity</button>
+        <button type="button" data-view="terminal">Terminal</button>
+      </div>
       <ol id="feed" aria-live="polite"></ol>
+      <div id="terminal" hidden></div>
+
+      <form id="compose">
+        <textarea id="message" rows="2" dir="auto" aria-label="Message to this agent"></textarea>
+        <p id="hint" class="sub" role="status"></p>
+        <div class="actions">
+          <button id="send" type="submit">Send</button>
+          <button id="interrupt" type="button" title="Press Escape in its terminal">Interrupt</button>
+          <button id="stop" type="button">Stop</button>
+        </div>
+      </form>
     </aside>
   </main>
+
+  <dialog id="new-dialog">
+    <form id="new-form">
+      <h2>New agent</h2>
+      <label>Agent
+        <select name="command">
+          <option value="claude">Claude Code</option>
+          <option value="codex">Codex</option>
+        </select>
+      </label>
+      <label>Folder
+        <input name="cwd" required list="folders" placeholder="Full path to a project folder">
+      </label>
+      <datalist id="folders"></datalist>
+      <p id="new-error" class="error" role="alert"></p>
+      <div class="actions">
+        <button type="submit">Start</button>
+        <button type="button" id="new-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -1,6 +1,8 @@
 // HTTP service for the UI. Locked down from day one (PLAN.md, "Risks"):
 //   - listens on 127.0.0.1 only
 //   - every API request needs the random token generated at start
+//   - anything that acts (POST) needs it in the Authorization header, never in the URL
+//   - the page may only start the known agents; arbitrary commands need the `aw` command's token
 //   - requests from other origins, or with an unexpected Host header (DNS rebinding), are refused
 
 import crypto from 'node:crypto';
@@ -8,21 +10,32 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Store } from './core/store.ts';
+import type { Terminal, Terminals } from './core/terminals.ts';
+import type { Agent } from './core/types.ts';
 
 const WEB_DIR = new URL('../web/', import.meta.url);
+const MODULES = '../node_modules/';
+/** Agents the page offers under "New agent". */
+const PRESETS = ['claude', 'codex'];
+const MAX_BODY = 64 * 1024;
 const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
   '/tree.js': { file: 'tree.js', type: 'text/javascript; charset=utf-8' },
+  '/terminal.js': { file: 'terminal.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
+  '/vendor/xterm.js': { file: `${MODULES}@xterm/xterm/lib/xterm.js`, type: 'text/javascript; charset=utf-8' },
+  '/vendor/xterm.css': { file: `${MODULES}@xterm/xterm/css/xterm.css`, type: 'text/css; charset=utf-8' },
+  '/vendor/addon-fit.js': { file: `${MODULES}@xterm/addon-fit/lib/addon-fit.js`, type: 'text/javascript; charset=utf-8' },
 };
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
+  // The terminal view creates its own styles at run time; scripts stay strictly same-origin.
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
   'Cache-Control': 'no-store',
 };
 
@@ -31,11 +44,17 @@ export interface ServerOptions {
   host?: string;
   port?: number;
   token?: string;
+  adminToken?: string;
+  /** Without it the service only watches. */
+  terminals?: Terminals;
+  /** Stop an agent AgentWatch did not start. Returns false when it cannot. */
+  stopExternal?: (agent: Agent) => boolean;
 }
 
 export interface RunningServer {
   url: string;
   token: string;
+  adminToken: string;
   close(): Promise<void>;
 }
 
@@ -46,11 +65,21 @@ function tokensMatch(given: string | null | undefined, expected: string): boolea
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const host = opts.host ?? '127.0.0.1';
   const token = opts.token ?? crypto.randomBytes(32).toString('hex');
-  const { store } = opts;
+  const adminToken = opts.adminToken ?? crypto.randomBytes(32).toString('hex');
+  const { store, terminals } = opts;
   let allowedHosts = new Set<string>();
+  const attached = new WeakSet<Terminal>();
 
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json' });
@@ -65,7 +94,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (origin && !allowedHosts.has(origin.replace(/^http:\/\//, ''))) {
         return send(res, 403, { error: 'bad origin' });
       }
-      if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' });
+      if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
 
       const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
 
@@ -83,10 +112,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' });
 
-      // EventSource cannot set headers, so the token may also come in the query string.
+      // EventSource cannot set headers, so reading may also take the token from the query string.
       const bearer = req.headers.authorization?.replace(/^Bearer /, '');
-      if (!tokensMatch(bearer ?? url.searchParams.get('token'), token)) {
-        return send(res, 401, { error: 'missing or wrong token' });
+      const given = bearer ?? (req.method === 'GET' ? url.searchParams.get('token') : undefined);
+      const admin = tokensMatch(given, adminToken);
+      if (!admin && !tokensMatch(given, token)) return send(res, 401, { error: 'missing or wrong token' });
+
+      if (req.method === 'POST') return await act(req, res, url.pathname, admin);
+
+      if (url.pathname === '/api/terminals') return send(res, 200, (terminals?.list() ?? []).map(describe));
+      const output = url.pathname.match(/^\/api\/terminals\/([0-9a-f]+)\/stream$/);
+      if (output) {
+        const terminal = terminals?.get(output[1]!);
+        if (!terminal) return send(res, 404, { error: 'no such terminal' });
+        return follow(req, res, terminal);
       }
 
       if (url.pathname === '/api/agents') return send(res, 200, store.list());
@@ -102,11 +141,129 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       return send(res, 404, { error: 'not found' });
     } catch (err) {
+      if (err instanceof HttpError && !res.headersSent) return send(res, err.status, { error: err.message });
       console.error('[server]', err);
       if (!res.headersSent) send(res, 500, { error: 'internal error' });
       else res.end();
     }
   });
+
+  const describe = (t: Terminal) => ({
+    id: t.id,
+    command: t.options.command,
+    cwd: t.options.cwd,
+    agentId: t.agentId,
+    exitCode: t.exitCode,
+  });
+
+  async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+    if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415, 'send JSON');
+    let size = 0;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      size += (chunk as Buffer).length;
+      if (size > MAX_BODY) throw new HttpError(413, 'request too large');
+      chunks.push(chunk as Buffer);
+    }
+    try {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      if (body && typeof body === 'object') return body;
+    } catch {
+      // Fall through.
+    }
+    throw new HttpError(400, 'not valid JSON');
+  }
+
+  async function act(req: http.IncomingMessage, res: http.ServerResponse, pathname: string, admin: boolean) {
+    if (!terminals) return send(res, 404, { error: 'not found' });
+    const body = await readBody(req);
+    const text = (key: string) => (typeof body[key] === 'string' ? (body[key] as string) : undefined);
+    const size = (key: string) => (Number.isFinite(body[key]) ? (body[key] as number) : undefined);
+
+    if (pathname === '/api/terminals') {
+      const command = text('command');
+      const cwd = text('cwd');
+      const args = body.args ?? [];
+      if (!command || !cwd) return send(res, 400, { error: 'command and cwd are required' });
+      if (!Array.isArray(args) || !args.every((a) => typeof a === 'string')) {
+        return send(res, 400, { error: 'args must be a list of text' });
+      }
+      if (!admin && (!PRESETS.includes(command) || args.length)) {
+        return send(res, 403, { error: `the page can only start: ${PRESETS.join(', ')}` });
+      }
+      try {
+        const terminal = terminals.start({
+          command,
+          args,
+          cwd,
+          cols: size('cols'),
+          rows: size('rows'),
+          role: text('role'),
+          parentId: text('parent'),
+        });
+        return send(res, 201, describe(terminal));
+      } catch (err) {
+        return send(res, 400, { error: `could not start ${command}: ${(err as Error).message}` });
+      }
+    }
+
+    const onTerminal = pathname.match(/^\/api\/terminals\/([0-9a-f]+)\/(input|resize)$/);
+    if (onTerminal) {
+      const terminal = terminals.get(onTerminal[1]!);
+      if (!terminal) return send(res, 404, { error: 'no such terminal' });
+      if (onTerminal[2] === 'input') terminal.write(text('data') ?? '');
+      else terminal.resize(size('cols') ?? 100, size('rows') ?? 30);
+      return send(res, 200, {});
+    }
+
+    const onAgent = pathname.match(/^\/api\/agents\/([^/]+)\/(message|interrupt|stop)$/);
+    if (!onAgent) return send(res, 404, { error: 'not found' });
+    const agent = store.get(decodeURIComponent(onAgent[1]!));
+    if (!agent) return send(res, 404, { error: 'no such agent' });
+    const terminal = agent.terminalId ? terminals.get(agent.terminalId) : undefined;
+    const live = terminal && !terminal.exited ? terminal : undefined;
+
+    if (onAgent[2] === 'stop') {
+      if (live) live.stop();
+      else if (!opts.stopExternal?.(agent)) return send(res, 409, { error: 'this agent cannot be stopped from here' });
+      return send(res, 200, {});
+    }
+
+    if (!live) return send(res, 409, { error: 'AgentWatch does not own a terminal for this agent' });
+    if (onAgent[2] === 'interrupt') {
+      live.interrupt();
+      return send(res, 200, {});
+    }
+    // Typing into a question would answer it, possibly approving something by accident.
+    if (agent.blocked) return send(res, 409, { error: 'it is asking a question: answer it in the terminal' });
+    if (agent.id.startsWith('term:') && (agent.source === 'claude' || agent.source === 'codex')) {
+      return send(res, 409, { error: 'no session yet: type in the terminal first' });
+    }
+    await live.send(text('text') ?? '');
+    return send(res, 200, {});
+  }
+
+  /** Replay what the terminal has shown, then follow it. */
+  function follow(req: http.IncomingMessage, res: http.ServerResponse, terminal: Terminal) {
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
+    const write = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    const others = terminal.listenerCount('data');
+    // If someone was attached before, the program's questions to the terminal were answered then.
+    write('replay', { data: terminal.buffer, answered: attached.has(terminal), shared: others > 0 });
+    attached.add(terminal);
+
+    if (terminal.exited) write('exit', { code: terminal.exitCode });
+    const onData = (data: string) => write('data', data);
+    const onExit = (code: number) => write('exit', { code });
+    terminal.on('data', onData);
+    terminal.on('exit', onExit);
+    const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+    req.on('close', () => {
+      clearInterval(ping);
+      terminal.off('data', onData);
+      terminal.off('exit', onExit);
+    });
+  }
 
   function stream(req: http.IncomingMessage, res: http.ServerResponse) {
     res.writeHead(200, {
@@ -143,6 +300,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   return {
     url: `http://${host}:${port}/`,
     token,
+    adminToken,
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();

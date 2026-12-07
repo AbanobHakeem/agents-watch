@@ -127,6 +127,8 @@ export class ClaudeAdapter {
 
     let state = this.sessions.get(file);
     if (!state || state.session.sessionId !== session.sessionId) {
+      // The same process moved to another session (for example /clear): drop the old one.
+      if (state) this.forget(state);
       state = {
         ...emptyTranscript(`claude:${session.sessionId}`),
         session,
@@ -150,13 +152,17 @@ export class ClaudeAdapter {
     setTimeout(() => {
       if (this.sessions.get(file) !== state) return;
       this.sessions.delete(file);
-      if (state.transcript) {
-        this.byTranscript.delete(state.transcript);
-        this.transcriptWatcher?.unwatch(state.transcript);
-      }
-      for (const child of state.subagents.values()) this.store.remove(child.agentId);
-      this.store.remove(state.agentId);
+      this.forget(state);
     }, FINISHED_KEEP_MS).unref();
+  }
+
+  private forget(state: SessionState): void {
+    if (state.transcript) {
+      this.byTranscript.delete(state.transcript);
+      this.transcriptWatcher?.unwatch(state.transcript);
+    }
+    for (const child of state.subagents.values()) this.store.remove(child.agentId);
+    this.store.remove(state.agentId);
   }
 
   private locateMissingTranscripts(): void {
@@ -301,6 +307,7 @@ export class ClaudeAdapter {
       title: state.title ?? s.name,
       startedAt: s.startedAt ? new Date(s.startedAt).toISOString() : undefined,
       entrypoint: s.entrypoint,
+      blocked: s.status === 'waiting' ? String(s.waitingFor ?? 'your answer') : undefined,
     });
   }
 

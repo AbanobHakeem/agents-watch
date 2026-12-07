@@ -1,6 +1,7 @@
 // AgentWatch list view and activity feed. All agent text goes through textContent, never innerHTML:
 // transcripts can contain anything, including HTML.
 
+import { openTerminal } from './terminal.js';
 import { buildTree } from './tree.js';
 
 const STATUS_LABEL = {
@@ -26,6 +27,10 @@ let token;
 let selectedId;
 let feed = [];
 const collapsed = new Set();
+let view = 'activity';
+let terminalView;
+/** Set after "New agent", until its row arrives. */
+let openWhenSeen;
 const tbody = document.querySelector('#agents tbody');
 const connEl = document.getElementById('connection');
 
@@ -91,7 +96,7 @@ function agentRow({ agent: a, depth, children }, group) {
   tr.append(
     name,
     el('td', '', a.title ?? (a.role ? `Subagent: ${a.role}` : '')),
-    el('td', 'status', STATUS_LABEL[a.status] ?? a.status),
+    el('td', 'status', a.blocked ? `needs you: ${a.blocked}` : (STATUS_LABEL[a.status] ?? a.status)),
     el('td', 'action', a.lastAction ?? ''),
     el('td', 'num', kTokens(a.contextTokens)),
     el('td', 'num', ago(a.lastEventAt)),
@@ -132,6 +137,153 @@ function renderDetailHead() {
   ]
     .filter(Boolean)
     .join(' · ');
+  renderControls(a);
+}
+
+const messageEl = document.getElementById('message');
+const hintEl = document.getElementById('hint');
+const sendButton = document.getElementById('send');
+const interruptButton = document.getElementById('interrupt');
+const stopButton = document.getElementById('stop');
+
+/** Why a message cannot be sent to this agent, or '' when it can. */
+function cannotSend(a) {
+  if (!a.terminalId) return 'AgentWatch did not start this agent, so it cannot type into it.';
+  if (a.terminalExited) return 'This agent has exited.';
+  if (a.blocked) return 'It is asking a question: answer it in the Terminal tab.';
+  if (a.id.startsWith('term:') && (a.source === 'claude' || a.source === 'codex')) {
+    return 'No session yet: type your first message in the Terminal tab.';
+  }
+  return '';
+}
+
+function renderControls(a) {
+  const owned = !!a.terminalId && !a.terminalExited;
+  const reason = cannotSend(a);
+  messageEl.disabled = sendButton.disabled = !!reason;
+  messageEl.placeholder = reason ? '' : 'Message this agent… (Enter sends, Shift+Enter for a new line)';
+  interruptButton.disabled = !owned;
+  // Other Claude sessions can be stopped by ending their process; subagents have none.
+  stopButton.disabled = !owned && !(a.source === 'claude' && a.pid && a.status !== 'finished');
+  hintEl.textContent = hintEl.dataset.error || reason;
+  hintEl.classList.toggle('error', !!hintEl.dataset.error);
+
+  document.getElementById('tabs').hidden = !a.terminalId;
+  showView(a.terminalId ? view : 'activity', a.terminalId);
+}
+
+function showView(next, terminalId) {
+  const terminal = next === 'terminal' && terminalId;
+  feedEl.hidden = !!terminal;
+  document.getElementById('terminal').hidden = !terminal;
+  document.getElementById('detail').classList.toggle('with-terminal', !!terminal);
+  for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-pressed', String(b.dataset.view === next));
+  if (terminalView && terminalView.id !== terminalId) closeTerminal();
+  if (terminal && !terminalView) terminalView = openTerminal(document.getElementById('terminal'), terminalId, token);
+}
+
+function closeTerminal() {
+  terminalView?.close();
+  terminalView = undefined;
+}
+
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+async function control(action, body) {
+  const id = selectedId;
+  delete hintEl.dataset.error;
+  try {
+    await post(`/api/agents/${encodeURIComponent(id)}/${action}`, body);
+    return true;
+  } catch (err) {
+    if (id === selectedId) hintEl.dataset.error = err.message;
+    return false;
+  } finally {
+    renderDetailHead();
+  }
+}
+
+document.getElementById('compose').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = messageEl.value.trim();
+  if (!text) return;
+  if (await control('message', { text })) messageEl.value = '';
+});
+messageEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    document.getElementById('compose').requestSubmit();
+  }
+});
+interruptButton.addEventListener('click', () => void control('interrupt'));
+
+// Stopping takes two clicks; browser confirm() dialogs would freeze the live page.
+let armed;
+function disarm() {
+  clearTimeout(armed);
+  armed = undefined;
+  stopButton.textContent = 'Stop';
+}
+stopButton.addEventListener('click', () => {
+  if (!armed) {
+    stopButton.textContent = 'Click again to stop';
+    armed = setTimeout(disarm, 3000);
+    return;
+  }
+  disarm();
+  void control('stop');
+});
+
+document.getElementById('tabs').addEventListener('click', (e) => {
+  const next = e.target.dataset.view;
+  if (!next) return;
+  view = next;
+  renderDetailHead();
+  if (next === 'terminal') terminalView?.focus();
+  else feedEl.scrollTop = feedEl.scrollHeight;
+});
+
+const newDialog = document.getElementById('new-dialog');
+const newError = document.getElementById('new-error');
+const newButton = document.getElementById('new-agent');
+
+newButton.addEventListener('click', () => {
+  const folders = [...new Set([...agents.values()].map((a) => a.cwd).filter(Boolean))].sort();
+  document.getElementById('folders').replaceChildren(...folders.map((f) => new Option(f, f)));
+  newError.textContent = '';
+  newDialog.showModal();
+});
+document.getElementById('new-cancel').addEventListener('click', () => newDialog.close());
+document.getElementById('new-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  try {
+    const terminal = await post('/api/terminals', { command: form.get('command'), cwd: form.get('cwd').trim() });
+    newDialog.close();
+    openWhenSeen = terminal.id;
+    openStarted();
+  } catch (err) {
+    newError.textContent = err.message;
+  }
+});
+
+/** Show the terminal of a just-started agent as soon as its row exists. */
+function openStarted() {
+  const a = openWhenSeen && [...agents.values()].find((x) => x.terminalId === openWhenSeen);
+  if (!a) return;
+  openWhenSeen = undefined;
+  view = 'terminal';
+  select(a.id);
+  terminalView?.focus();
 }
 
 const feedEl = document.getElementById('feed');
@@ -176,6 +328,13 @@ async function loadHistory(id) {
 }
 
 function select(id) {
+  if (id !== selectedId) {
+    messageEl.value = '';
+    delete hintEl.dataset.error;
+    disarm();
+    // Stay on the terminal when the same agent only got a new row id.
+    if (agents.get(id)?.terminalId !== terminalView?.id) closeTerminal();
+  }
   selectedId = id;
   feed = [];
   renderFeed();
@@ -205,7 +364,10 @@ tbody.addEventListener('keydown', (e) => {
 });
 document.getElementById('detail-close').addEventListener('click', () => select(undefined));
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && selectedId) select(undefined);
+  // Inside the terminal and the message box, Escape belongs to them.
+  if (e.key === 'Escape' && selectedId && !newDialog.open && !e.target.closest('#terminal, #message')) {
+    select(undefined);
+  }
 });
 
 function connect() {
@@ -231,6 +393,7 @@ function connect() {
     const a = JSON.parse(e.data);
     agents.set(a.id, a);
     render();
+    openStarted();
   });
   source.addEventListener('event', (e) => {
     const event = JSON.parse(e.data);
@@ -238,8 +401,10 @@ function connect() {
   });
   source.addEventListener('removed', (e) => {
     const { id } = JSON.parse(e.data);
+    const { terminalId } = agents.get(id) ?? {};
     agents.delete(id);
-    if (id === selectedId) select(undefined);
+    // A new terminal's placeholder row is replaced by its real session: move over to it.
+    if (id === selectedId) select(terminalId && [...agents.values()].find((a) => a.terminalId === terminalId)?.id);
     else render();
   });
 }
@@ -247,6 +412,7 @@ function connect() {
 token = readToken();
 if (token) {
   connect();
+  newButton.hidden = false;
   setInterval(render, 5000); // keep the "Active" column fresh
 } else {
   document.getElementById('no-token').hidden = false;

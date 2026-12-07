@@ -3,6 +3,8 @@ import type { Agent, AgentEvent } from './types.ts';
 
 const MAX_EVENTS_PER_AGENT = 200;
 
+export type Notes = Partial<Pick<Agent, 'parentId' | 'role' | 'terminalId' | 'terminalExited'>>;
+
 export interface StoreEvents {
   agent: [Agent];
   removed: [string];
@@ -13,8 +15,8 @@ export interface StoreEvents {
 export class Store extends EventEmitter<StoreEvents> {
   private agents = new Map<string, Agent>();
   private events = new Map<string, AgentEvent[]>();
-  /** Parents inferred from outside the agent's own files, kept across adapter updates. */
-  private links = new Map<string, string>();
+  /** What we know from outside the agent's own files, kept across adapter updates. */
+  private notes = new Map<string, Notes>();
 
   get(id: string): Agent | undefined {
     return this.agents.get(id);
@@ -30,13 +32,35 @@ export class Store extends EventEmitter<StoreEvents> {
 
   /** Create or update an agent. Only emits when something actually changed. */
   upsert(incoming: Agent): void {
-    // A parent the tool recorded itself always wins over an inferred one.
-    const parentId = incoming.parentId ?? this.links.get(incoming.id);
-    const agent = parentId ? { ...incoming, parentId } : incoming;
+    const agent = this.withNotes(incoming);
     const before = this.agents.get(agent.id);
     if (before && JSON.stringify(before) === JSON.stringify(agent)) return;
     this.agents.set(agent.id, agent);
     this.emit('agent', agent);
+  }
+
+  private withNotes(agent: Agent): Agent {
+    const notes = this.notes.get(agent.id);
+    if (!notes) return agent;
+    const merged: Agent = { ...agent };
+    // A parent or role the tool recorded itself always wins.
+    merged.parentId ??= notes.parentId;
+    merged.role ??= notes.role;
+    merged.terminalId = notes.terminalId ?? agent.terminalId;
+    merged.terminalExited = notes.terminalExited ?? agent.terminalExited;
+    return merged;
+  }
+
+  annotate(id: string, notes: Notes): void {
+    const agent = this.agents.get(id);
+    if (!agent) return;
+    const next = { ...this.notes.get(id), ...notes };
+    this.notes.set(id, next);
+    const base = { ...agent };
+    // Clearing a note must also clear it on the agent.
+    if ('terminalId' in notes && !notes.terminalId) delete base.terminalId;
+    if ('terminalExited' in notes && !notes.terminalExited) delete base.terminalExited;
+    this.upsert(base);
   }
 
   update(id: string, patch: Partial<Agent>): void {
@@ -47,13 +71,12 @@ export class Store extends EventEmitter<StoreEvents> {
   link(childId: string, parentId: string): void {
     const child = this.agents.get(childId);
     if (!child || child.parentId || childId === parentId) return;
-    this.links.set(childId, parentId);
-    this.upsert(child);
+    this.annotate(childId, { parentId });
   }
 
   remove(id: string): void {
     if (!this.agents.delete(id)) return;
-    this.links.delete(id);
+    this.notes.delete(id);
     this.events.delete(id);
     this.emit('removed', id);
   }
