@@ -40,16 +40,16 @@ function tryTerminal(): Promise<void> {
       rows: 24,
     });
     let output = '';
-    const done = (error?: Error) => {
-      clearTimeout(timer);
+    const timer = setTimeout(() => {
       pty.kill(true);
-      if (error) reject(error);
-      else resolve();
-    };
-    const timer = setTimeout(() => done(new Error('no output')), TERMINAL_MS);
-    pty.onData((data) => {
-      output += data;
-      if (output.includes('terminal-works')) done();
+      reject(new Error('no output'));
+    }, TERMINAL_MS);
+    pty.onData((data) => (output += data));
+    // The program ends by itself, so there is nothing to close.
+    pty.onExit(() => {
+      clearTimeout(timer);
+      if (output.includes('terminal-works')) resolve();
+      else reject(new Error('no output'));
     });
   });
 }

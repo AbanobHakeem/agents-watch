@@ -1,5 +1,6 @@
 // Pseudo-terminals on every system. The platform differences of starting a program live here.
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -103,6 +104,34 @@ function fixMacHelper(): void {
   }
 }
 
+/**
+ * node-pty closes a Windows terminal by starting a helper that lists its processes. The helper
+ * crashes when the program has already gone, printing a trace and then, five seconds later,
+ * killing a process ID that may belong to something else by now. So the list is skipped and
+ * Windows is asked to end the process tree instead.
+ */
+function windowsCloser(proc: pty.IPty): { close(): void; exited(): void } {
+  let running = true;
+  let closed = false;
+  const close = () => {
+    if (running) {
+      spawnSync('taskkill', ['/pid', String(proc.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
+    }
+    if (closed) return;
+    closed = true;
+    const agent = (proc as unknown as { _agent?: { _getConsoleProcessList?: () => Promise<number[]> } })._agent;
+    if (agent) agent._getConsoleProcessList = () => Promise.resolve([]);
+    proc.kill();
+  };
+  return {
+    close,
+    exited: () => {
+      running = false;
+      close(); // lets go of the thread node-pty reads the terminal with
+    },
+  };
+}
+
 export function spawnPty(opts: PtyOptions): Pty {
   fixMacHelper();
   const [file, args] = resolveSpawn(opts.command, opts.args);
@@ -113,14 +142,16 @@ export function spawnPty(opts: PtyOptions): Pty {
     rows: opts.rows,
     env: childEnv(),
   });
+  const windows = process.platform === 'win32' ? windowsCloser(proc) : undefined;
+  if (windows) proc.onExit(() => windows.exited());
   return {
     pid: proc.pid,
     write: (data) => proc.write(data),
     resize: (cols, rows) => proc.resize(cols, rows),
     kill: (force) => {
       try {
-        // Windows has no signals; node-pty closes the whole console there.
-        if (process.platform === 'win32') proc.kill();
+        // Windows has no signals: the whole console is closed there.
+        if (windows) windows.close();
         else proc.kill(force ? 'SIGKILL' : 'SIGHUP');
       } catch {
         // Already gone.
