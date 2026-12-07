@@ -31,6 +31,8 @@ export interface StartOptions {
   role?: string;
   parentId?: string;
   area?: string;
+  /** The session this terminal continues, when it reopens one that already exists. */
+  agentId?: string;
 }
 
 export interface TerminalEvents {
@@ -192,7 +194,13 @@ export class Terminals {
     }
     const terminal = new Terminal(options, this.spawn);
     this.all.set(terminal.id, terminal);
-    this.showPlaceholder(terminal);
+    if (options.agentId && this.store.get(options.agentId)) {
+      // Reopening a session: it keeps its row, which now has a terminal.
+      terminal.agentId = options.agentId;
+      this.store.annotate(options.agentId, { terminalId: terminal.id, terminalExited: undefined });
+    } else {
+      this.showPlaceholder(terminal);
+    }
     terminal.on('exit', (code) => this.onExit(terminal, code));
     terminal.on('prompt', (prompt) => this.onPrompt(terminal, prompt));
     return terminal;

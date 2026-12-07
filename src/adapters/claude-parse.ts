@@ -3,7 +3,7 @@
 // anything not understood is skipped, never thrown.
 
 import type { EventKind, Status, TokenTotals } from '../core/types.ts';
-import { baseName, oneLine } from './text.ts';
+import { baseName, oneLine, reply } from './text.ts';
 
 /** ~/.claude/sessions/<pid>.json, one per running session. */
 export interface ClaudeSessionFile {
@@ -158,7 +158,7 @@ export function parseTranscriptLine(line: string): ParsedLine | undefined {
     if (m.usage?.speed === 'fast') out.fast = true;
     for (const b of (Array.isArray(m.content) ? m.content : []) as Block[]) {
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
-        out.events.push({ kind: 'assistant', summary: oneLine(b.text) });
+        out.events.push(reply(b.text));
       } else if (b.type === 'thinking') {
         out.events.push({ kind: 'thinking', summary: 'Thinking' });
       } else if (b.type === 'tool_use' && typeof b.name === 'string') {

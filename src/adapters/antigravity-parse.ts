@@ -3,7 +3,7 @@
 
 import { fileURLToPath } from 'node:url';
 import type { ParsedEvent } from './claude-parse.ts';
-import { baseName, oneLine } from './text.ts';
+import { baseName, oneLine, reply } from './text.ts';
 
 export interface ParsedStep {
   time?: string;
@@ -11,6 +11,8 @@ export interface ParsedStep {
   /** What the user asked, without the metadata the IDE wraps around it. */
   prompt?: string;
   turnOpen?: boolean;
+  /** It put a question to the user and is waiting for the answer. */
+  asking?: boolean;
 }
 
 /** Tool arguments are mostly JSON strings holding JSON: `"\"/a/b\""`. */
@@ -74,10 +76,11 @@ export function parseStep(line: string): ParsedStep | undefined {
   } else if (d.type === 'PLANNER_RESPONSE') {
     const calls: any[] = Array.isArray(d.tool_calls) ? d.tool_calls.filter((c: any) => typeof c?.name === 'string') : [];
     if (typeof d.thinking === 'string' && d.thinking.trim()) out.events.push({ kind: 'thinking', summary: oneLine(d.thinking) });
-    if (content.trim()) out.events.push({ kind: 'assistant', summary: oneLine(content) });
+    if (content.trim()) out.events.push(reply(content));
     for (const call of calls) out.events.push({ kind: 'tool_call', summary: oneLine(describeCall(call.name, call.args)) });
     // A reply with nothing left to do ends the turn, and so does a question for the user.
-    out.turnOpen = calls.length > 0 && !calls.some((c) => c.name === 'ask_question');
+    out.asking = calls.some((c) => c.name === 'ask_question');
+    out.turnOpen = calls.length > 0 && !out.asking;
     if (calls.length === 0 && d.status === 'DONE') out.events.push({ kind: 'finished', summary: 'Turn finished' });
     else if (calls.length === 0) out.turnOpen = true; // still being written
   } else if (d.type === 'ERROR_MESSAGE') {

@@ -30,6 +30,7 @@ interface Conversation {
   cwd?: string;
   prompt?: string;
   turnOpen?: boolean;
+  asking?: boolean;
   startedAt?: string;
   lastEventAt?: string;
   lastAction?: string;
@@ -110,7 +111,10 @@ export class AntigravityAdapter {
     const step = parseStep(line);
     if (!step) return;
     if (step.prompt) state.prompt ??= step.prompt;
-    if (step.turnOpen !== undefined) state.turnOpen = step.turnOpen;
+    if (step.turnOpen !== undefined) {
+      state.turnOpen = step.turnOpen;
+      state.asking = step.asking;
+    }
     if (step.time) {
       state.startedAt ??= step.time;
       // Steps are not always written in order.
@@ -160,9 +164,11 @@ export class AntigravityAdapter {
     state.cwd ??= readWorkspace(path.join(this.paths.conversations, `${state.id}.db`));
     const plan = PLAN_FILES.map((name) => path.join(this.paths.brain, state.id, name)).find((f) => fs.existsSync(f));
     if (plan) this.store.setPlan(`antigravity:${state.id}`, { file: plan });
+    const status = turnStatus({ alive: this.running(), turnOpen: state.turnOpen, lastEventAt: state.lastEventAt });
     this.store.upsert({
       ...this.agent(state.id, state.cwd),
-      status: turnStatus({ alive: this.running(), turnOpen: state.turnOpen, lastEventAt: state.lastEventAt }),
+      status,
+      blocked: state.asking && status !== 'finished' ? 'your answer' : undefined,
       title: state.prompt,
       startedAt: state.startedAt,
       lastEventAt: state.lastEventAt,

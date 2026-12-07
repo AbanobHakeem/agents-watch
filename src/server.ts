@@ -7,6 +7,7 @@
 // Phone access is a second, encrypted listener on a private address, off unless asked for.
 // It accepts only paired devices' tokens, and only the few actions listed in PHONE_*.
 
+import type { Remembered } from './core/remembered.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -26,6 +27,8 @@ import type { Store } from './core/store.ts';
 import { cleanMessage, type Terminal, type Terminals } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
 import type { Certificate } from './platform/certificate.ts';
+import { listCommands } from './platform/commands.ts';
+import { listFolders } from './platform/folders.ts';
 import { sign, signatureMatches } from './platform/hook-signature.ts';
 
 const WEB_DIR = new URL('../web/', import.meta.url);
@@ -41,6 +44,13 @@ const MAX_HOOK_BODY = 1024 * 1024;
 const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
+  '/icons.js': { file: 'icons.js', type: 'text/javascript; charset=utf-8' },
+  '/state.js': { file: 'state.js', type: 'text/javascript; charset=utf-8' },
+  '/world.js': { file: 'world.js', type: 'text/javascript; charset=utf-8' },
+  '/world-logic.js': { file: 'world-logic.js', type: 'text/javascript; charset=utf-8' },
+  '/voice.js': { file: 'voice.js', type: 'text/javascript; charset=utf-8' },
+  '/sounds.js': { file: 'sounds.js', type: 'text/javascript; charset=utf-8' },
+  '/complete.js': { file: 'complete.js', type: 'text/javascript; charset=utf-8' },
   '/tree.js': { file: 'tree.js', type: 'text/javascript; charset=utf-8' },
   '/notify.js': { file: 'notify.js', type: 'text/javascript; charset=utf-8' },
   '/phone.js': { file: 'phone.js', type: 'text/javascript; charset=utf-8' },
@@ -53,7 +63,7 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
 
 /** What a paired phone may do. Everything else is refused, whatever is added later. */
 const PHONE_GET = /^\/api\/(stream|agents|agents\/[^/]+\/(events|plan))$/;
-const PHONE_POST = /^\/api\/(approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop)|tasks)$/;
+const PHONE_POST = /^\/api\/(approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop|name|remove)|tasks)$/;
 
 export interface PhoneOptions {
   /** A private network address of this computer. */
@@ -88,6 +98,10 @@ export interface ServerOptions {
   rules?: () => Rule[];
   /** Stop an agent AgentWatch did not start. Returns false when it cannot. */
   stopExternal?: (agent: Agent) => boolean;
+  /** Keeps the names you give agents and the ones you remove. Without it they last until the service stops. */
+  remembered?: Remembered;
+  /** Show the page in its own window, at a link that works once. */
+  openWindow?: (link: string) => void;
 }
 
 export interface RunningServer {
@@ -96,7 +110,30 @@ export interface RunningServer {
   adminToken: string;
   /** Where the phone connects, when phone access is on. */
   phoneUrl?: string;
+  /** A link to the page that works once, within a minute, so it can be passed to a browser safely. */
+  windowLink(): string;
   close(): Promise<void>;
+}
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+/** How to reopen a conversation in a new terminal, for the tools that can. Subagents cannot. */
+export function resumeCommand(agent: Agent): { command: string; args: string[] } | undefined {
+  const id = agent.id.match(new RegExp(`^(claude|codex):(${UUID})$`, 'i'));
+  if (!id || id[1] !== agent.source) return undefined;
+  return agent.source === 'claude' ? { command: 'claude', args: ['--resume', id[2]!] } : { command: 'codex', args: ['resume', id[2]!] };
+}
+
+/** Waits up to five seconds for a process to end. */
+async function processGone(pid: number): Promise<void> {
+  for (let i = 0; i < 25; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
 }
 
 function tokensMatch(given: string | null | undefined, expected: string): boolean {
@@ -127,6 +164,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const rules = opts.rules ?? (() => DEFAULT_RULES);
   /** Pages currently open. */
   let watchers = 0;
+  /** One-time links, by code, with when they stop working. */
+  const windowCodes = new Map<string, number>();
+  const windowLink = () => {
+    const code = crypto.randomBytes(24).toString('hex');
+    windowCodes.set(code, Date.now() + 60_000);
+    return new URL(`/open/${code}`, `http://${host}:${port}/`).href;
+  };
 
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json' });
@@ -157,6 +201,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const body = await fs.readFile(new URL(asset.file, WEB_DIR));
         res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': asset.type });
         return res.end(body);
+      }
+
+      // A browser's command line can be read by other programs, so the window is opened at a link
+      // that works once and only then hands over the page's token.
+      const once = url.pathname.match(/^\/open\/([0-9a-f]{48})$/);
+      if (once && !fromPhone && req.method === 'GET') {
+        const until = windowCodes.get(once[1]!);
+        windowCodes.delete(once[1]!);
+        if (!until || until < Date.now()) {
+          res.writeHead(410, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          return res.end('This link has been used or is too old. Open AgentWatch again from its launcher.');
+        }
+        res.writeHead(303, { ...SECURITY_HEADERS, Location: `/#token=${token}` });
+        return res.end();
       }
 
       if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' });
@@ -195,6 +253,25 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
 
       if (url.pathname === '/api/agents') return send(res, 200, store.list());
+
+      // For picking where a new agent starts. Phones cannot start agents, so they never see this.
+      if (url.pathname === '/api/folders') {
+        if (fromPhone) return send(res, 403, { error: 'not from a phone' });
+        try {
+          return send(res, 200, await listFolders(url.searchParams.get('path'), url.searchParams.get('hidden') === '1'));
+        } catch (err) {
+          return send(res, 400, { error: `cannot open that folder (${(err as NodeJS.ErrnoException).code ?? 'error'})` });
+        }
+      }
+
+      // Slash commands for completing in the message box. A phone cannot send them, so it never asks.
+      const commandsMatch = url.pathname.match(/^\/api\/agents\/([^/]+)\/commands$/);
+      if (commandsMatch) {
+        if (fromPhone) return send(res, 403, { error: 'not from a phone' });
+        const agent = store.get(decodeURIComponent(commandsMatch[1]!));
+        if (!agent) return send(res, 404, { error: 'no such agent' });
+        return send(res, 200, await listCommands(agent.source, agent.cwd));
+      }
 
       const eventsMatch = url.pathname.match(/^\/api\/agents\/([^/]+)\/events$/);
       if (eventsMatch) {
@@ -288,6 +365,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   ) {
     const body = parseObject(await readText(req, MAX_BODY));
 
+    // `aw app` asks for a window. The link is never returned, so the token on disk cannot become the page's.
+    if (pathname === '/api/window') {
+      if (!admin) return send(res, 403, { error: 'only the aw command opens windows' });
+      if (!opts.openWindow) return send(res, 409, { error: 'this AgentWatch cannot open windows' });
+      opts.openWindow(windowLink());
+      return send(res, 200, {});
+    }
+
     if (pathname === '/api/phone/pair' || pathname === '/api/phone/revoke') {
       if (admin) return send(res, 403, { error: 'open the AgentWatch page' });
       if (!phone) return send(res, 409, { error: 'phone access is off. Start AgentWatch with: aw start --phone' });
@@ -326,6 +411,59 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       if (!opts.tasks?.setStage(key, stage as Stage)) return send(res, 404, { error: 'no such task' });
       return send(res, 200, {});
+    }
+
+    const naming = pathname.match(/^\/api\/agents\/([^/]+)\/name$/);
+    if (naming) {
+      const id = decodeURIComponent(naming[1]!);
+      if (!store.get(id)) return send(res, 404, { error: 'no such agent' });
+      if (typeof body.name !== 'string') return send(res, 400, { error: 'name must be text' });
+      if (opts.remembered) opts.remembered.setName(id, body.name);
+      else store.setName(id, body.name);
+      return send(res, 200, { name: store.get(id)?.name ?? '' });
+    }
+
+    // Removing stops it if it can, then hides it and its subagents from the page.
+    // The tool's own files are left alone: AgentWatch only reads them.
+    const removing = pathname.match(/^\/api\/agents\/([^/]+)\/remove$/);
+    if (removing) {
+      const agent = store.get(decodeURIComponent(removing[1]!));
+      if (!agent) return send(res, 404, { error: 'no such agent' });
+      const terminal = agent.terminalId ? terminals?.get(agent.terminalId) : undefined;
+      const live = terminal && !terminal.exited ? terminal : undefined;
+      if (live) live.stop();
+      else if (agent.status !== 'finished' && agent.pid) opts.stopExternal?.(agent);
+      const removed = opts.remembered ? opts.remembered.remove(agent.id) : store.dismissWithChildren(agent.id);
+      return send(res, 200, { removed });
+    }
+
+    // Moving a session that was started elsewhere into a terminal AgentWatch owns, so it can be messaged.
+    const continuing = pathname.match(/^\/api\/agents\/([^/]+)\/continue$/);
+    if (continuing) {
+      if (fromPhone) return send(res, 403, { error: 'start agents on the computer' });
+      if (!terminals) return send(res, 409, { error: 'this AgentWatch cannot start agents' });
+      const agent = store.get(decodeURIComponent(continuing[1]!));
+      if (!agent) return send(res, 404, { error: 'no such agent' });
+      const how = resumeCommand(agent);
+      if (!how) return send(res, 409, { error: 'only Claude Code and Codex conversations can be continued here' });
+      if (agent.terminalId && !agent.terminalExited) return send(res, 409, { error: 'it already runs in AgentWatch' });
+      if (agent.status === 'running') return send(res, 409, { error: 'it is working right now: wait until it finishes its turn' });
+      if (!agent.cwd) return send(res, 409, { error: 'its folder is not known' });
+      // The old window must let go first, or two programs would write the same conversation.
+      if (agent.source === 'claude' && agent.status !== 'finished') {
+        const closed = !!agent.pid && !!opts.stopExternal?.(agent);
+        if (closed) await processGone(agent.pid!);
+        // VS Code can keep a conversation open without a process of its own we can find.
+        else if (body.closed !== true) {
+          return send(res, 409, { error: 'close it where it is open (for example its VS Code panel) first, then continue', stillOpen: true });
+        }
+      }
+      try {
+        const terminal = terminals.start({ ...how, cwd: agent.cwd, agentId: agent.id, cols: 100, rows: 30 });
+        return send(res, 201, describe(terminal));
+      } catch (err) {
+        return send(res, 400, { error: `could not continue it: ${(err as Error).message}` });
+      }
     }
 
     if (!terminals) return send(res, 404, { error: 'not found' });
@@ -375,6 +513,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!agent) return send(res, 404, { error: 'no such agent' });
     const terminal = agent.terminalId ? terminals.get(agent.terminalId) : undefined;
     const live = terminal && !terminal.exited ? terminal : undefined;
+
 
     if (onAgent[2] === 'stop') {
       if (live) live.stop();
@@ -487,6 +626,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     token,
     adminToken,
     phoneUrl: phone && `https://${phoneHost}/`,
+    windowLink,
     close: async () => {
       for (const s of [server, phoneServer]) {
         if (!s) continue;

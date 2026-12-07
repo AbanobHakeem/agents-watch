@@ -4,7 +4,11 @@
 
 import http from 'node:http';
 import { hooksInstalled, settingsFile, setHooks } from './platform/claude-hooks.ts';
-import { readServiceFile, type ServiceFile } from './platform/runtime.ts';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { readServiceFile, serviceFilePath, type ServiceFile } from './platform/runtime.ts';
+import { AW_SCRIPT, installLauncher, uninstallLauncher } from './platform/window.ts';
 
 const DETACH = '\x1d'; // Ctrl+]
 
@@ -12,6 +16,9 @@ const NOT_RUNNING = 'AgentWatch is not running. Start it with: aw start';
 
 const USAGE = `Usage:
   aw start [--phone [address]]             run AgentWatch; --phone lets paired phones connect
+  aw app                                   open AgentWatch in its own window, starting it if needed
+  aw app install | uninstall               add AgentWatch to your app menu (Linux)
+  aw stop                                  stop AgentWatch and the agents it started
   aw doctor                                check what works on this computer
   aw run [--role <name>] [--function <name>] [--parent <agent id>] <command> [arguments...]
   aw ls
@@ -125,6 +132,44 @@ function hooks(action: string | undefined): void {
   console.log(`The previous version is saved as ${file}.before-agentwatch`);
 }
 
+/** Opens a window on the running service, or starts the service in the background with one. */
+async function app(action?: string): Promise<void> {
+  if (action === 'install' || action === 'uninstall') {
+    if (process.platform !== 'linux') fail('The app menu entry is for Linux. Elsewhere, run: aw app');
+    const entry = action === 'install' ? installLauncher() : uninstallLauncher();
+    console.log(action === 'install' ? `Added AgentWatch to your app menu (${entry}).` : `Removed ${entry}.`);
+    return;
+  }
+  if (action) fail(USAGE);
+  const service = readServiceFile();
+  if (service) {
+    try {
+      await request(service, 'POST', '/api/window', {});
+      return;
+    } catch (err) {
+      if ((err as Error).message !== NOT_RUNNING) fail((err as Error).message);
+    }
+  }
+  // Not running: start it on its own, so closing the window or this terminal leaves it running.
+  const log = path.join(path.dirname(serviceFilePath()), 'app.log');
+  fs.mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
+  const out = fs.openSync(log, 'a', 0o600);
+  const child = spawn(process.execPath, [AW_SCRIPT, 'start', '--app'], { detached: true, stdio: ['ignore', out, out] });
+  child.unref();
+  console.log(`Starting AgentWatch in the background. Its output goes to ${log}. Stop it with: aw stop`);
+}
+
+function stop(): void {
+  const service = readServiceFile() ?? fail('AgentWatch is not running.');
+  try {
+    process.kill(service.pid, 'SIGTERM');
+    console.log('Stopping AgentWatch.');
+  } catch {
+    fs.rmSync(serviceFilePath(), { force: true }); // left behind by a crash
+    console.log('AgentWatch was not running.');
+  }
+}
+
 async function main(argv: string[]): Promise<void> {
   const [verb, ...rest] = argv;
   if (!verb || verb === '--help' || verb === '-h') return console.log(USAGE);
@@ -132,6 +177,8 @@ async function main(argv: string[]): Promise<void> {
   // Loaded only when asked for: starting the service is a side effect of loading it.
   if (verb === 'start') return void (await import('./main.ts'));
   if (verb === 'doctor') return (await import('./doctor.ts')).doctor();
+  if (verb === 'app') return app(rest[0]);
+  if (verb === 'stop') return stop();
   const service = readServiceFile() ?? fail(NOT_RUNNING);
 
   if (verb === 'ls') {

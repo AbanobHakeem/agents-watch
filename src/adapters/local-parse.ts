@@ -2,7 +2,7 @@
 // OpenAI-compatible (/v1/chat/completions) and Ollama's own (/api/chat).
 
 import type { ParsedEvent } from './claude-parse.ts';
-import { oneLine } from './text.ts';
+import { oneLine, reply } from './text.ts';
 
 export interface ChatRequest {
   model: string;
@@ -78,7 +78,7 @@ export class Reply {
     this.line(this.partial);
     this.partial = '';
     const events: ParsedEvent[] = [];
-    if (this.text.trim()) events.push({ kind: 'assistant', summary: oneLine(this.text) });
+    if (this.text.trim()) events.push(reply(this.text));
     for (const c of this.calls) {
       if (c?.name) events.push({ kind: 'tool_call', summary: describeCall(c.name, c.args) });
     }

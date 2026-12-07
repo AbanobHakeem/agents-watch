@@ -37,6 +37,8 @@ export interface Agent {
   /** Function such as "support" or "marketing", for agents not grouped by repository. */
   area?: string;
   title?: string;
+  /** What you called it. */
+  name?: string;
   parentId?: string;
   startedAt?: string;
   lastEventAt?: string;
@@ -73,6 +75,8 @@ export interface AgentEvent {
   kind: EventKind;
   /** One line, e.g. "Edit app/Models/User.php" or "Bash: php artisan test". */
   summary: string;
+  /** A reply in full, when the summary had to cut it, so it can be read aloud. */
+  text?: string;
 }
 
 export function emptyTokens(): TokenTotals {

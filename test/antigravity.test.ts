@@ -48,6 +48,7 @@ test('a reply with tool calls keeps the turn open, one without ends it', () => {
 
   const asking = parseStep(step('PLANNER_RESPONSE', { tool_calls: [{ name: 'ask_question', args: {} }] }))!;
   assert.equal(asking.turnOpen, false);
+  assert.equal(asking.asking, true);
 });
 
 test('skips what it does not understand', () => {

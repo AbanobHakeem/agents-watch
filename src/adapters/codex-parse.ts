@@ -3,7 +3,7 @@
 
 import type { Status, TokenTotals } from '../core/types.ts';
 import type { ParsedEvent } from './claude-parse.ts';
-import { baseName, oneLine } from './text.ts';
+import { baseName, oneLine, reply } from './text.ts';
 
 export interface CodexMeta {
   id: string;
@@ -134,7 +134,7 @@ function eventMessage(p: any, out: CodexLine): void {
     }
     case 'agent_message':
       if (typeof p.message === 'string' && p.message.trim()) {
-        out.events.push({ kind: 'assistant', summary: oneLine(p.message) });
+        out.events.push(reply(p.message));
       }
       break;
     case 'task_started':

@@ -18,6 +18,8 @@ import { choosePhoneAddress } from './platform/network.ts';
 import { agentPaths } from './platform/paths.ts';
 import { agentSourceOf, ProcessScanner } from './platform/processes.ts';
 import { removeServiceFile, serviceFilePath, writeServiceFile } from './platform/runtime.ts';
+import { openWindow } from './platform/window.ts';
+import { Remembered } from './core/remembered.ts';
 import { startServer, type PhoneOptions } from './server.ts';
 
 const store = new Store();
@@ -31,6 +33,7 @@ const approvals = new Approvals();
 const dataDir = path.dirname(serviceFilePath());
 // Made before the adapters start, so it sees every agent.
 const tasks = new Tasks(store, path.join(dataDir, 'tasks.json'));
+const remembered = new Remembered(store, path.join(dataDir, 'agents.json'));
 const terminals = new Terminals(store, undefined, approvals);
 withdrawAnswered(store, approvals);
 const rulesFile = path.join(dataDir, 'rules.json');
@@ -81,11 +84,14 @@ try {
   process.exit(1);
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
 console.log(`AgentWatch is running. Open this link (it contains your access token):\n\n  ${server.url}#token=${server.token}\n`);
+
+// `aw app` starts it this way: straight into its own window.
+if (process.argv.includes('--app')) console.log(`Opened a window ${openWindow(server.windowLink())}.\n`);
 
 if (server.phoneUrl) {
   console.log(`Phone access: on at ${server.phoneUrl}. Pair a phone with the "Phone" button on the page.\n`);
