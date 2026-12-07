@@ -12,7 +12,7 @@ It is also a control panel, not only a viewer: from the same simple GUI you can 
 
 There are three real limits, covered in detail below:
 
-1. **Antigravity is the hardest to read.** It stores conversations as protobuf binaries, not readable text.
+1. **Antigravity is the least certain to read.** Its formats are internal: conversations are protobuf, with readable transcripts beside them in the IDE only.
 2. **Hierarchy across different tools is not recorded anywhere.** A Claude planner that hands work to a Codex agent leaves no "parent" field. It has to be inferred from the process tree or declared with a small convention.
 3. **Messages can only reach agents that AgentWatch started.** An agent already running inside VS Code or the Antigravity window has no outside door for input. Those agents are view-only.
 
@@ -39,7 +39,7 @@ Linux, checked on 2026-12-07.
 |---|---|---|---|---|
 | Claude Code | yes (2 sessions running) | `~/.claude/projects/<project>/<session>.jsonl`, `~/.claude/sessions/<pid>.json`, `~/.claude/plans/` | JSONL, one event per line | Easy |
 | Codex CLI | yes (0.141.0) | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, `~/.codex/goals_1.sqlite` | JSONL + SQLite | Easy |
-| Antigravity | yes | `~/.gemini/antigravity/conversations/`, `brain/`, `conversation_summaries.db` | Protobuf + SQLite | Hard |
+| Antigravity | yes | `~/.gemini/antigravity-ide/brain/`, `conversations/`; `~/.gemini/antigravity/conversation_summaries.db` | JSONL + SQLite (some protobuf) | Medium |
 | Cursor | yes | `~/.cursor/projects/` | Not inspected yet | Unknown |
 | Ollama / llama.cpp | not installed | none | HTTP API when running | Medium |
 
@@ -84,11 +84,12 @@ Status comes from two signals combined:
 - Later lines have types such as `task_started`, `task_complete`, `turn_aborted`, `response_item`, `event_msg` and `token_count`. These map directly to status and events.
 - `goals_1.sqlite` holds goals, which is the closest thing Codex has to a plan.
 
-### Antigravity (hard)
+### Antigravity (medium)
 
-- Conversations are protobuf files with no published schema. `conversation_summaries.db` is SQLite and should be readable, so titles and timestamps are realistic.
-- The `brain/` folder is where the agent keeps its task list and implementation plan as files. On this machine it is currently empty, so this needs to be confirmed with a live Antigravity task.
-- Realistic first version: show that an Antigravity agent exists, its title, its workspace and whether it is active. Showing each step live may not be possible without reverse-engineering the protobuf.
+- The IDE writes a readable transcript per conversation, `brain/<id>/.system_generated/logs/transcript.jsonl`, one step per line, with the plan and task list as Markdown files beside it. That is enough to follow it step by step.
+- The project folder is only in a protobuf blob inside `conversations/<id>.db`. AgentWatch reads just the folder address from it.
+- The standalone app has no transcripts, only `conversation_summaries.db`: title, workspace, status and parent.
+- No readable model or token counts.
 
 ### Local models (medium)
 

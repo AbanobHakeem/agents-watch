@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentWatch</title>
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/vendor/xterm.js" defer></script>
+  <script src="/vendor/addon-fit.js" defer></script>
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <h1>AgentWatch</h1>
+    <span id="connection" class="conn">connecting…</span>
+    <span id="models" class="conn" hidden></span>
+    <span id="week" class="conn" hidden></span>
+    <span id="summary" aria-live="polite"></span>
+    <button id="phone" type="button" hidden>Phone</button>
+    <div id="themes" role="group" aria-label="Theme"></div>
+    <div id="layout" role="group" aria-label="View">
+      <button type="button" data-layout="world" title="The office">World</button>
+      <button type="button" data-layout="watch" title="The watch on the ice wall">Watch</button>
+      <button type="button" data-layout="cards" title="A plain list">Cards</button>
+    </div>
+    <button id="sounds" type="button" aria-pressed="true" title="Sound effects in the office">🔊</button>
+    <button id="group-by" type="button" aria-pressed="false">Group by task</button>
+    <button id="notify" type="button" aria-pressed="false" hidden>Notifications: off</button>
+    <button id="new-agent" type="button" hidden>+ New agent</button>
+  </header>
+
+  <p id="not-paired" class="notice" hidden>
+    This phone is not paired. On the computer, press <b>Phone</b> on the AgentWatch page and scan the code.
+  </p>
+
+  <p id="no-token" class="notice" hidden>
+    No access token. Open the link printed in the terminal where AgentWatch is running.
+  </p>
+
+  <section id="requests" aria-label="Waiting for your decision" aria-live="polite"></section>
+
+  <main>
+    <section id="list">
+    <div id="world" aria-label="Agents at work"></div>
+    <div id="agents"></div>
+    <div id="empty" class="notice" hidden>
+      <div id="empty-icons"></div>
+      <p>No agents yet. Start Claude Code or Codex in any terminal and it appears here.</p>
+    </div>
+    </section>
+
+    <aside id="detail" hidden>
+      <div class="detail-head">
+        <span id="detail-avatar"></span>
+        <div class="detail-names">
+          <div class="title-row"><h2 id="detail-title"></h2><button id="rename" type="button" title="Give this agent a name" aria-label="Rename">✎</button></div>
+          <p id="detail-meta" class="sub"></p>
+        </div>
+        <button id="detail-close" type="button">Close</button>
+      </div>
+      <p id="goal" dir="auto" hidden></p>
+      <div id="tabs" role="group" aria-label="View" hidden>
+        <button type="button" data-view="activity">Activity</button>
+        <button type="button" data-view="plan">Plan</button>
+        <button type="button" data-view="terminal">Terminal</button>
+      </div>
+      <ol id="feed" aria-live="polite"></ol>
+      <pre id="plan" dir="auto" tabindex="0" hidden></pre>
+      <div id="terminal" hidden></div>
+
+      <form id="compose">
+        <div id="takeover" hidden>
+          <div>
+            <strong>Want to type to it?</strong>
+            <span id="takeover-note" class="sub"></span>
+          </div>
+          <button id="continue" type="button">Continue here</button>
+        </div>
+        <ul id="slash" role="listbox" aria-label="Commands" hidden></ul>
+        <div class="composer">
+          <textarea id="message" rows="1" dir="auto" aria-label="Message to this agent"></textarea>
+          <button id="dictate" class="round" type="button" aria-pressed="false" title="Speak your message" aria-label="Speak your message">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+          </button>
+          <button id="send" class="round primary" type="submit" title="Send (Enter)" aria-label="Send">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
+          </button>
+        </div>
+        <p id="hint" class="sub" role="status"></p>
+        <div class="toolbar">
+          <button id="interrupt" class="pill" type="button" title="Press Escape in its terminal">Interrupt</button>
+          <button id="read-aloud" class="pill" type="button" aria-pressed="false" title="Read this agent's replies out loud">Read replies</button>
+          <select id="voice-lang" class="pill" aria-label="Language you speak"></select>
+          <span class="grow"></span>
+          <button id="stop" class="pill quiet-danger" type="button">Stop</button>
+          <button id="remove" class="pill quiet-danger" type="button" title="Stop it if it is running, and take it off this page for good">Remove</button>
+        </div>
+      </form>
+    </aside>
+  </main>
+
+  <dialog id="phone-dialog">
+    <h2>Phone</h2>
+    <p id="phone-off" hidden>
+      Phone access is off. Stop AgentWatch and start it with <code>aw start --phone</code>
+      (or <code>npm start -- --phone</code>).
+    </p>
+    <div id="phone-on" hidden>
+      <p>A paired phone can watch your agents, answer their requests, message and stop them.</p>
+      <button id="phone-pair" type="button">Pair a phone</button>
+      <div id="phone-code" hidden>
+        <p>Scan this with the phone’s camera, on the same network. It works once, for 5 minutes.</p>
+        <svg id="phone-qr" role="img" aria-label="Pairing code"></svg>
+        <p class="sub">The phone will warn that it does not know this computer’s certificate. Continue only if
+          the SHA-256 fingerprint it shows is this one:</p>
+        <p id="phone-fingerprint" class="sub fingerprint"></p>
+      </div>
+      <h3>Paired phones</h3>
+      <ul id="phone-devices"></ul>
+    </div>
+    <p id="phone-error" class="error" role="alert"></p>
+    <div class="actions"><button type="button" id="phone-close">Close</button></div>
+  </dialog>
+
+  <dialog id="new-dialog">
+    <form id="new-form">
+      <h2>New agent</h2>
+      <label>Agent
+        <select name="command">
+          <option value="claude">Claude Code</option>
+          <option value="codex">Codex</option>
+        </select>
+      </label>
+      <fieldset id="picker">
+        <legend>Folder</legend>
+        <div id="recent" class="recent" role="group" aria-label="Recent folders"></div>
+        <div class="picker-bar">
+          <button type="button" id="picker-up" aria-label="Up one folder">↑</button>
+          <button type="button" id="picker-home">Home</button>
+          <select id="picker-roots" aria-label="Drive" hidden></select>
+          <label class="hidden-toggle"><input type="checkbox" id="picker-hidden"> Hidden</label>
+        </div>
+        <ul id="picker-list" role="listbox" aria-label="Folders inside"></ul>
+        <label class="chosen">Starts in
+          <input name="cwd" required id="picker-path" spellcheck="false">
+        </label>
+      </fieldset>
+      <p id="new-error" class="error" role="alert"></p>
+      <div class="actions">
+        <button type="submit">Start</button>
+        <button type="button" id="new-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

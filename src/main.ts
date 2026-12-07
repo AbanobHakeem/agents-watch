@@ -1,0 +1,136 @@
+import path from 'node:path';
+import { AntigravityAdapter } from './adapters/antigravity.ts';
+import { ClaudeAdapter } from './adapters/claude.ts';
+import { CodexAdapter } from './adapters/codex.ts';
+import { LocalProxy } from './adapters/local.ts';
+import { Approvals } from './core/approvals.ts';
+import { Devices } from './core/devices.ts';
+import { linkByProcessTree } from './core/hierarchy.ts';
+import { withdrawAnswered } from './core/hook-handler.ts';
+import { loadRules } from './core/rules.ts';
+import { Store } from './core/store.ts';
+import { Tasks } from './core/tasks.ts';
+import { Terminals } from './core/terminals.ts';
+import type { Agent } from './core/types.ts';
+import { certificateFor } from './platform/certificate.ts';
+import { hooksInstalled } from './platform/claude-hooks.ts';
+import { choosePhoneAddress } from './platform/network.ts';
+import { agentPaths } from './platform/paths.ts';
+import { agentSourceOf, ProcessScanner } from './platform/processes.ts';
+import { removeServiceFile, serviceFilePath, writeServiceFile } from './platform/runtime.ts';
+import { openWindow } from './platform/window.ts';
+import { Remembered } from './core/remembered.ts';
+import { startServer, type PhoneOptions } from './server.ts';
+
+const store = new Store();
+const paths = agentPaths();
+const scanner = new ProcessScanner();
+const claude = new ClaudeAdapter(store, scanner, paths.claude);
+const codex = new CodexAdapter(store, scanner, paths.codex);
+const antigravity = new AntigravityAdapter(store, scanner, paths.antigravity);
+
+const approvals = new Approvals();
+const dataDir = path.dirname(serviceFilePath());
+// Made before the adapters start, so it sees every agent.
+const tasks = new Tasks(store, path.join(dataDir, 'tasks.json'));
+const remembered = new Remembered(store, path.join(dataDir, 'agents.json'));
+const terminals = new Terminals(store, undefined, approvals);
+withdrawAnswered(store, approvals);
+const rulesFile = path.join(dataDir, 'rules.json');
+const rules = () => loadRules(rulesFile);
+
+scanner.on('scan', () => {
+  terminals.adopt(scanner); // first, so our own agents are matched before they are linked
+  linkByProcessTree(store, scanner);
+});
+scanner.start();
+claude.start();
+codex.start();
+antigravity.start();
+
+const port = Number(process.env.AW_PORT ?? 7317);
+/** Only a Claude session names its process, and only while that PID still is Claude is it killed. */
+function stopExternal(agent: Agent): boolean {
+  if (agent.source !== 'claude' || !agent.pid || agent.status === 'finished') return false;
+  const proc = scanner.agents.get(agent.pid);
+  if (!proc || agentSourceOf(proc) !== 'claude') return false;
+  try {
+    process.kill(agent.pid);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `--phone` or `--phone <address>`, or AW_PHONE. Off otherwise. */
+function phoneOptions(): PhoneOptions | undefined {
+  const at = process.argv.indexOf('--phone');
+  const next = at === -1 ? process.env.AW_PHONE : process.argv[at + 1];
+  if (at === -1 && !next) return undefined;
+  const host = choosePhoneAddress(next && next !== '1' && !next.startsWith('-') ? next : undefined);
+  return {
+    host,
+    port: Number(process.env.AW_PHONE_PORT ?? 7319),
+    certificate: certificateFor(host, dataDir),
+    devices: new Devices(path.join(dataDir, 'devices.json')),
+  };
+}
+
+let phone: PhoneOptions | undefined;
+try {
+  phone = phoneOptions();
+} catch (err) {
+  console.error(`Phone access could not start: ${(err as Error).message}`);
+  process.exit(1);
+}
+
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered });
+rules(); // writes the default rules file on first run
+writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
+
+console.log(`AgentWatch is running. Open this link (it contains your access token):\n\n  ${server.url}#token=${server.token}\n`);
+
+// `aw app` starts it this way: straight into its own window.
+if (process.argv.includes('--app')) console.log(`Opened a window ${openWindow(server.windowLink())}.\n`);
+
+if (server.phoneUrl) {
+  console.log(`Phone access: on at ${server.phoneUrl}. Pair a phone with the "Phone" button on the page.\n`);
+}
+
+try {
+  console.log(
+    hooksInstalled()
+      ? `Claude approvals: on. Rules: ${rulesFile}\n`
+      : 'Claude approvals: off. Turn them on with: aw hooks install\n',
+  );
+} catch (err) {
+  console.log(`Claude approvals: unknown (${(err as Error).message})\n`);
+}
+
+// Agents that use a local model point at this proxy instead of the model server.
+const modelUrl = process.env.AW_MODEL_URL ?? 'http://127.0.0.1:11434'; // Ollama's default
+const local = new LocalProxy(store, modelUrl);
+try {
+  const address = await local.start(Number(process.env.AW_PROXY_PORT ?? 7318));
+  console.log(`Local models: point an agent at ${address} instead of ${modelUrl}\n`);
+} catch (err) {
+  console.log(`Local-model proxy is off: ${(err as Error).message}\n`);
+}
+
+const shutdown = async () => {
+  scanner.stop();
+  terminals.stopAll(); // they live in this process and cannot outlast it
+  removeServiceFile();
+  tasks.flush();
+  approvals.withdrawWhere(() => true); // hand open questions back to Claude
+  await new Promise((resolve) => setImmediate(resolve));
+  await claude.stop();
+  await codex.stop();
+  antigravity.stop();
+  await local.stop();
+  await server.close();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+process.on('SIGHUP', shutdown);

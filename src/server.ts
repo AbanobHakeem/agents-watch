@@ -1,0 +1,638 @@
+// HTTP service for the UI. Locked down from day one (PLAN.md, "Risks"):
+//   - listens on 127.0.0.1 only
+//   - every API request needs the random token generated at start
+//   - anything that acts (POST) needs it in the Authorization header, never in the URL
+//   - the page may only start the known agents; arbitrary commands need the `aw` command's token
+//   - requests from other origins, or with an unexpected Host header (DNS rebinding), are refused
+// Phone access is a second, encrypted listener on a private address, off unless asked for.
+// It accepts only paired devices' tokens, and only the few actions listed in PHONE_*.
+
+import type { Remembered } from './core/remembered.ts';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import https from 'node:https';
+import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import qrcode from 'qrcode-generator';
+import { Approvals } from './core/approvals.ts';
+import type { Devices } from './core/devices.ts';
+import { handleHook } from './core/hook-handler.ts';
+import { STAGES, type Stage } from './core/roles.ts';
+import type { Tasks } from './core/tasks.ts';
+import { DEFAULT_RULES, type Rule } from './core/rules.ts';
+import type { Store } from './core/store.ts';
+import { cleanMessage, type Terminal, type Terminals } from './core/terminals.ts';
+import type { Agent } from './core/types.ts';
+import type { Certificate } from './platform/certificate.ts';
+import { listCommands } from './platform/commands.ts';
+import { listFolders } from './platform/folders.ts';
+import { sign, signatureMatches } from './platform/hook-signature.ts';
+
+const WEB_DIR = new URL('../web/', import.meta.url);
+// Looked up the way Node does it: an installed package may keep its dependencies beside itself.
+const packages = createRequire(import.meta.url);
+const vendor = (name: string, file: string) =>
+  pathToFileURL(path.join(path.dirname(packages.resolve(`${name}/package.json`)), file)).href;
+/** Agents the page offers under "New agent". */
+const PRESETS = ['claude', 'codex'];
+const MAX_BODY = 64 * 1024;
+const MAX_PLAN = 100_000;
+const MAX_HOOK_BODY = 1024 * 1024;
+const STATIC_FILES: Record<string, { file: string; type: string }> = {
+  '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
+  '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
+  '/icons.js': { file: 'icons.js', type: 'text/javascript; charset=utf-8' },
+  '/state.js': { file: 'state.js', type: 'text/javascript; charset=utf-8' },
+  '/world.js': { file: 'world.js', type: 'text/javascript; charset=utf-8' },
+  '/world-logic.js': { file: 'world-logic.js', type: 'text/javascript; charset=utf-8' },
+  '/voice.js': { file: 'voice.js', type: 'text/javascript; charset=utf-8' },
+  '/sounds.js': { file: 'sounds.js', type: 'text/javascript; charset=utf-8' },
+  '/complete.js': { file: 'complete.js', type: 'text/javascript; charset=utf-8' },
+  '/tree.js': { file: 'tree.js', type: 'text/javascript; charset=utf-8' },
+  '/notify.js': { file: 'notify.js', type: 'text/javascript; charset=utf-8' },
+  '/phone.js': { file: 'phone.js', type: 'text/javascript; charset=utf-8' },
+  '/terminal.js': { file: 'terminal.js', type: 'text/javascript; charset=utf-8' },
+  '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
+  '/vendor/xterm.js': { file: vendor('@xterm/xterm', 'lib/xterm.js'), type: 'text/javascript; charset=utf-8' },
+  '/vendor/xterm.css': { file: vendor('@xterm/xterm', 'css/xterm.css'), type: 'text/css; charset=utf-8' },
+  '/vendor/addon-fit.js': { file: vendor('@xterm/addon-fit', 'lib/addon-fit.js'), type: 'text/javascript; charset=utf-8' },
+};
+
+/** What a paired phone may do. Everything else is refused, whatever is added later. */
+const PHONE_GET = /^\/api\/(stream|agents|agents\/[^/]+\/(events|plan))$/;
+const PHONE_POST = /^\/api\/(approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop|name|remove)|tasks)$/;
+
+export interface PhoneOptions {
+  /** A private network address of this computer. */
+  host: string;
+  port: number;
+  certificate: Certificate;
+  devices: Devices;
+}
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  // The terminal view creates its own styles at run time; scripts stay strictly same-origin.
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+  'Cache-Control': 'no-store',
+};
+
+export interface ServerOptions {
+  store: Store;
+  host?: string;
+  port?: number;
+  token?: string;
+  adminToken?: string;
+  /** Without it the service only watches. */
+  terminals?: Terminals;
+  approvals?: Approvals;
+  tasks?: Tasks;
+  /** Without it nothing outside this computer can connect. */
+  phone?: PhoneOptions;
+  rules?: () => Rule[];
+  /** Stop an agent AgentWatch did not start. Returns false when it cannot. */
+  stopExternal?: (agent: Agent) => boolean;
+  /** Keeps the names you give agents and the ones you remove. Without it they last until the service stops. */
+  remembered?: Remembered;
+  /** Show the page in its own window, at a link that works once. */
+  openWindow?: (link: string) => void;
+}
+
+export interface RunningServer {
+  url: string;
+  token: string;
+  adminToken: string;
+  /** Where the phone connects, when phone access is on. */
+  phoneUrl?: string;
+  /** A link to the page that works once, within a minute, so it can be passed to a browser safely. */
+  windowLink(): string;
+  close(): Promise<void>;
+}
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+/** How to reopen a conversation in a new terminal, for the tools that can. Subagents cannot. */
+export function resumeCommand(agent: Agent): { command: string; args: string[] } | undefined {
+  const id = agent.id.match(new RegExp(`^(claude|codex):(${UUID})$`, 'i'));
+  if (!id || id[1] !== agent.source) return undefined;
+  return agent.source === 'claude' ? { command: 'claude', args: ['--resume', id[2]!] } : { command: 'codex', args: ['resume', id[2]!] };
+}
+
+/** Waits up to five seconds for a process to end. */
+async function processGone(pid: number): Promise<void> {
+  for (let i = 0; i < 25; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+function tokensMatch(given: string | null | undefined, expected: string): boolean {
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function startServer(opts: ServerOptions): Promise<RunningServer> {
+  const host = opts.host ?? '127.0.0.1';
+  const token = opts.token ?? crypto.randomBytes(32).toString('hex');
+  const adminToken = opts.adminToken ?? crypto.randomBytes(32).toString('hex');
+  const { store, terminals } = opts;
+  let allowedHosts = new Set<string>();
+  const { phone } = opts;
+  let phoneHost = '';
+  const attached = new WeakSet<Terminal>();
+  const approvals = opts.approvals ?? new Approvals();
+  const rules = opts.rules ?? (() => DEFAULT_RULES);
+  /** Pages currently open. */
+  let watchers = 0;
+  /** One-time links, by code, with when they stop working. */
+  const windowCodes = new Map<string, number>();
+  const windowLink = () => {
+    const code = crypto.randomBytes(24).toString('hex');
+    windowCodes.set(code, Date.now() + 60_000);
+    return new URL(`/open/${code}`, `http://${host}:${port}/`).href;
+  };
+
+  const send = (res: http.ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+
+  const handler = (fromPhone: boolean) => async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    try {
+      // Host check stops DNS-rebinding pages from reaching us under another name.
+      const host = req.headers.host;
+      if (!host || !(fromPhone ? host === phoneHost : allowedHosts.has(host))) return send(res, 421, { error: 'bad host' });
+      const origin = req.headers.origin;
+      if (origin) {
+        const ours = fromPhone ? origin === `https://${phoneHost}` : allowedHosts.has(origin.replace(/^http:\/\//, ''));
+        if (!ours) return send(res, 403, { error: 'bad origin' });
+      }
+      if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
+
+      const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+
+      if (url.pathname === '/favicon.ico') {
+        res.writeHead(204, SECURITY_HEADERS);
+        return res.end();
+      }
+
+      const asset = STATIC_FILES[url.pathname];
+      if (asset) {
+        const body = await fs.readFile(new URL(asset.file, WEB_DIR));
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': asset.type });
+        return res.end(body);
+      }
+
+      // A browser's command line can be read by other programs, so the window is opened at a link
+      // that works once and only then hands over the page's token.
+      const once = url.pathname.match(/^\/open\/([0-9a-f]{48})$/);
+      if (once && !fromPhone && req.method === 'GET') {
+        const until = windowCodes.get(once[1]!);
+        windowCodes.delete(once[1]!);
+        if (!until || until < Date.now()) {
+          res.writeHead(410, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          return res.end('This link has been used or is too old. Open AgentWatch again from its launcher.');
+        }
+        res.writeHead(303, { ...SECURITY_HEADERS, Location: `/#token=${token}` });
+        return res.end();
+      }
+
+      if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' });
+
+      // The hook proves it knows the token by signing, so it has its own check. It is local only.
+      if (url.pathname === '/api/hook' && req.method === 'POST' && !fromPhone) return await hook(req, res);
+      if (url.pathname === '/api/pair' && req.method === 'POST' && fromPhone) return await pair(req, res);
+
+      // EventSource cannot set headers, so reading may also take the token from the query string.
+      const bearer = req.headers.authorization?.replace(/^Bearer /, '');
+      const given = bearer ?? (req.method === 'GET' ? url.searchParams.get('token') : undefined);
+      // The computer's own tokens do not work from the network, and a phone's does not work here.
+      const device = fromPhone ? phone!.devices.verify(given) : undefined;
+      const admin = !fromPhone && tokensMatch(given, adminToken);
+      if (fromPhone ? !device : !admin && !tokensMatch(given, token)) {
+        return send(res, 401, { error: 'missing or wrong token' });
+      }
+      if (fromPhone && !(req.method === 'GET' ? PHONE_GET : PHONE_POST).test(url.pathname)) {
+        return send(res, 403, { error: 'not available from a phone' });
+      }
+
+      if (req.method === 'POST') return await act(req, res, url.pathname, admin, fromPhone);
+
+      if (url.pathname === '/api/phone') {
+        // Pairing and removing devices is for the person at the page, not for the token on disk.
+        if (admin) return send(res, 403, { error: 'open the AgentWatch page' });
+        return send(res, 200, phone ? { url: `https://${phoneHost}/`, fingerprint: phone.certificate.fingerprint, devices: phone.devices.list() } : {});
+      }
+
+      if (url.pathname === '/api/terminals') return send(res, 200, (terminals?.list() ?? []).map(describe));
+      const output = url.pathname.match(/^\/api\/terminals\/([0-9a-f]+)\/stream$/);
+      if (output) {
+        const terminal = terminals?.get(output[1]!);
+        if (!terminal) return send(res, 404, { error: 'no such terminal' });
+        return follow(req, res, terminal);
+      }
+
+      if (url.pathname === '/api/agents') return send(res, 200, store.list());
+
+      // For picking where a new agent starts. Phones cannot start agents, so they never see this.
+      if (url.pathname === '/api/folders') {
+        if (fromPhone) return send(res, 403, { error: 'not from a phone' });
+        try {
+          return send(res, 200, await listFolders(url.searchParams.get('path'), url.searchParams.get('hidden') === '1'));
+        } catch (err) {
+          return send(res, 400, { error: `cannot open that folder (${(err as NodeJS.ErrnoException).code ?? 'error'})` });
+        }
+      }
+
+      // Slash commands for completing in the message box. A phone cannot send them, so it never asks.
+      const commandsMatch = url.pathname.match(/^\/api\/agents\/([^/]+)\/commands$/);
+      if (commandsMatch) {
+        if (fromPhone) return send(res, 403, { error: 'not from a phone' });
+        const agent = store.get(decodeURIComponent(commandsMatch[1]!));
+        if (!agent) return send(res, 404, { error: 'no such agent' });
+        return send(res, 200, await listCommands(agent.source, agent.cwd));
+      }
+
+      const eventsMatch = url.pathname.match(/^\/api\/agents\/([^/]+)\/events$/);
+      if (eventsMatch) {
+        const id = decodeURIComponent(eventsMatch[1]!);
+        if (!store.get(id)) return send(res, 404, { error: 'no such agent' });
+        return send(res, 200, store.eventsFor(id));
+      }
+
+      const planMatch = url.pathname.match(/^\/api\/agents\/([^/]+)\/plan$/);
+      if (planMatch) {
+        const plan = store.planFor(decodeURIComponent(planMatch[1]!));
+        if (!plan) return send(res, 404, { error: 'no plan' });
+        // The file is newer than the text in the transcript when it has been edited since.
+        let text = plan.text ?? '';
+        if (plan.file) text = await fs.readFile(plan.file, 'utf8').catch(() => text);
+        return send(res, 200, { text: text.slice(0, MAX_PLAN) });
+      }
+
+      if (url.pathname === '/api/stream') return stream(req, res, device);
+
+      return send(res, 404, { error: 'not found' });
+    } catch (err) {
+      if (err instanceof HttpError && !res.headersSent) return send(res, err.status, { error: err.message });
+      console.error('[server]', err);
+      if (!res.headersSent) send(res, 500, { error: 'internal error' });
+      else res.end();
+    }
+  };
+
+  const server = http.createServer(handler(false));
+  const phoneServer = phone && https.createServer({ key: phone.certificate.key, cert: phone.certificate.cert }, handler(true));
+
+  async function pair(req: http.IncomingMessage, res: http.ServerResponse) {
+    const body = parseObject(await readText(req, 1024));
+    const issued = phone!.devices.redeem(String(body.code ?? ''), String(body.name ?? ''));
+    if (!issued) return send(res, 401, { error: 'that code is wrong, used or too old: make a new one' });
+    return send(res, 201, { token: issued });
+  }
+
+  const describe = (t: Terminal) => ({
+    id: t.id,
+    command: t.options.command,
+    cwd: t.options.cwd,
+    agentId: t.agentId,
+    exitCode: t.exitCode,
+  });
+
+  async function readText(req: http.IncomingMessage, limit: number): Promise<string> {
+    if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415, 'send JSON');
+    let size = 0;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      size += (chunk as Buffer).length;
+      if (size > limit) throw new HttpError(413, 'request too large');
+      chunks.push(chunk as Buffer);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+
+  function parseObject(text: string): Record<string, unknown> {
+    try {
+      const body = JSON.parse(text || '{}');
+      if (body && typeof body === 'object') return body;
+    } catch {
+      // Fall through.
+    }
+    throw new HttpError(400, 'not valid JSON');
+  }
+
+  async function hook(req: http.IncomingMessage, res: http.ServerResponse) {
+    const text = await readText(req, MAX_HOOK_BODY);
+    const nonce = String(req.headers['x-aw-nonce'] ?? '');
+    if (!signatureMatches(req.headers['x-aw-signature'], sign(adminToken, 'request', nonce, text))) {
+      return send(res, 401, { error: 'bad signature' });
+    }
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const answer = await handleHook(parseObject(text), { approvals, rules, watching: () => watchers > 0 }, gone.signal);
+    if (res.destroyed) return;
+    const reply = answer ? JSON.stringify(answer) : '';
+    res.writeHead(200, { ...SECURITY_HEADERS, 'x-aw-signature': sign(adminToken, 'reply', nonce, reply) });
+    res.end(reply);
+  }
+
+  async function act(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    pathname: string,
+    admin: boolean,
+    fromPhone: boolean,
+  ) {
+    const body = parseObject(await readText(req, MAX_BODY));
+
+    // `aw app` asks for a window. The link is never returned, so the token on disk cannot become the page's.
+    if (pathname === '/api/window') {
+      if (!admin) return send(res, 403, { error: 'only the aw command opens windows' });
+      if (!opts.openWindow) return send(res, 409, { error: 'this AgentWatch cannot open windows' });
+      opts.openWindow(windowLink());
+      return send(res, 200, {});
+    }
+
+    if (pathname === '/api/phone/pair' || pathname === '/api/phone/revoke') {
+      if (admin) return send(res, 403, { error: 'open the AgentWatch page' });
+      if (!phone) return send(res, 409, { error: 'phone access is off. Start AgentWatch with: aw start --phone' });
+      if (pathname === '/api/phone/revoke') {
+        if (!phone.devices.revoke(String(body.id))) return send(res, 404, { error: 'no such device' });
+        return send(res, 200, {});
+      }
+      const { code, expiresAt } = phone.devices.startPairing();
+      const link = `https://${phoneHost}/#pair=${code}`;
+      const qr = qrcode(0, 'M');
+      qr.addData(link);
+      qr.make();
+      const size = qr.getModuleCount();
+      const rows = Array.from({ length: size }, (_, r) =>
+        Array.from({ length: size }, (_, c) => (qr.isDark(r, c) ? '1' : '0')).join(''),
+      );
+      return send(res, 200, { link, expiresAt, rows });
+    }
+
+    const answered = pathname.match(/^\/api\/approvals\/([0-9a-f]+)$/);
+    if (answered) {
+      // Only the page's token: the token on disk is readable by the very agents being approved.
+      if (admin) return send(res, 403, { error: 'answer from the AgentWatch page' });
+      const { decision } = body;
+      if (decision !== 'allow' && decision !== 'deny') return send(res, 400, { error: 'decision must be allow or deny' });
+      if (!approvals.decide(answered[1]!, decision)) return send(res, 409, { error: 'that request is no longer open' });
+      return send(res, 200, {});
+    }
+
+    if (pathname === '/api/tasks') {
+      // The merge gate is yours, so like approvals this is not for the token on disk.
+      if (admin) return send(res, 403, { error: 'change stages from the AgentWatch page' });
+      const { key, stage } = body;
+      if (typeof key !== 'string' || !STAGES.includes(stage as Stage)) {
+        return send(res, 400, { error: 'key and a known stage are required' });
+      }
+      if (!opts.tasks?.setStage(key, stage as Stage)) return send(res, 404, { error: 'no such task' });
+      return send(res, 200, {});
+    }
+
+    const naming = pathname.match(/^\/api\/agents\/([^/]+)\/name$/);
+    if (naming) {
+      const id = decodeURIComponent(naming[1]!);
+      if (!store.get(id)) return send(res, 404, { error: 'no such agent' });
+      if (typeof body.name !== 'string') return send(res, 400, { error: 'name must be text' });
+      if (opts.remembered) opts.remembered.setName(id, body.name);
+      else store.setName(id, body.name);
+      return send(res, 200, { name: store.get(id)?.name ?? '' });
+    }
+
+    // Removing stops it if it can, then hides it and its subagents from the page.
+    // The tool's own files are left alone: AgentWatch only reads them.
+    const removing = pathname.match(/^\/api\/agents\/([^/]+)\/remove$/);
+    if (removing) {
+      const agent = store.get(decodeURIComponent(removing[1]!));
+      if (!agent) return send(res, 404, { error: 'no such agent' });
+      const terminal = agent.terminalId ? terminals?.get(agent.terminalId) : undefined;
+      const live = terminal && !terminal.exited ? terminal : undefined;
+      if (live) live.stop();
+      else if (agent.status !== 'finished' && agent.pid) opts.stopExternal?.(agent);
+      const removed = opts.remembered ? opts.remembered.remove(agent.id) : store.dismissWithChildren(agent.id);
+      return send(res, 200, { removed });
+    }
+
+    // Moving a session that was started elsewhere into a terminal AgentWatch owns, so it can be messaged.
+    const continuing = pathname.match(/^\/api\/agents\/([^/]+)\/continue$/);
+    if (continuing) {
+      if (fromPhone) return send(res, 403, { error: 'start agents on the computer' });
+      if (!terminals) return send(res, 409, { error: 'this AgentWatch cannot start agents' });
+      const agent = store.get(decodeURIComponent(continuing[1]!));
+      if (!agent) return send(res, 404, { error: 'no such agent' });
+      const how = resumeCommand(agent);
+      if (!how) return send(res, 409, { error: 'only Claude Code and Codex conversations can be continued here' });
+      if (agent.terminalId && !agent.terminalExited) return send(res, 409, { error: 'it already runs in AgentWatch' });
+      if (agent.status === 'running') return send(res, 409, { error: 'it is working right now: wait until it finishes its turn' });
+      if (!agent.cwd) return send(res, 409, { error: 'its folder is not known' });
+      // The old window must let go first, or two programs would write the same conversation.
+      if (agent.source === 'claude' && agent.status !== 'finished') {
+        const closed = !!agent.pid && !!opts.stopExternal?.(agent);
+        if (closed) await processGone(agent.pid!);
+        // VS Code can keep a conversation open without a process of its own we can find.
+        else if (body.closed !== true) {
+          return send(res, 409, { error: 'close it where it is open (for example its VS Code panel) first, then continue', stillOpen: true });
+        }
+      }
+      try {
+        const terminal = terminals.start({ ...how, cwd: agent.cwd, agentId: agent.id, cols: 100, rows: 30 });
+        return send(res, 201, describe(terminal));
+      } catch (err) {
+        return send(res, 400, { error: `could not continue it: ${(err as Error).message}` });
+      }
+    }
+
+    if (!terminals) return send(res, 404, { error: 'not found' });
+    const text = (key: string) => (typeof body[key] === 'string' ? (body[key] as string) : undefined);
+    const size = (key: string) => (Number.isFinite(body[key]) ? (body[key] as number) : undefined);
+
+    if (pathname === '/api/terminals') {
+      const command = text('command');
+      const cwd = text('cwd');
+      const args = body.args ?? [];
+      if (!command || !cwd) return send(res, 400, { error: 'command and cwd are required' });
+      if (!Array.isArray(args) || !args.every((a) => typeof a === 'string')) {
+        return send(res, 400, { error: 'args must be a list of text' });
+      }
+      if (!admin && (!PRESETS.includes(command) || args.length)) {
+        return send(res, 403, { error: `the page can only start: ${PRESETS.join(', ')}` });
+      }
+      try {
+        const terminal = terminals.start({
+          command,
+          args,
+          cwd,
+          cols: size('cols'),
+          rows: size('rows'),
+          role: text('role'),
+          parentId: text('parent'),
+          area: text('area'),
+        });
+        return send(res, 201, describe(terminal));
+      } catch (err) {
+        return send(res, 400, { error: `could not start ${command}: ${(err as Error).message}` });
+      }
+    }
+
+    const onTerminal = pathname.match(/^\/api\/terminals\/([0-9a-f]+)\/(input|resize)$/);
+    if (onTerminal) {
+      const terminal = terminals.get(onTerminal[1]!);
+      if (!terminal) return send(res, 404, { error: 'no such terminal' });
+      if (onTerminal[2] === 'input') terminal.write(text('data') ?? '');
+      else terminal.resize(size('cols') ?? 100, size('rows') ?? 30);
+      return send(res, 200, {});
+    }
+
+    const onAgent = pathname.match(/^\/api\/agents\/([^/]+)\/(message|interrupt|stop)$/);
+    if (!onAgent) return send(res, 404, { error: 'not found' });
+    const agent = store.get(decodeURIComponent(onAgent[1]!));
+    if (!agent) return send(res, 404, { error: 'no such agent' });
+    const terminal = agent.terminalId ? terminals.get(agent.terminalId) : undefined;
+    const live = terminal && !terminal.exited ? terminal : undefined;
+
+
+    if (onAgent[2] === 'stop') {
+      if (live) live.stop();
+      else if (!opts.stopExternal?.(agent)) return send(res, 409, { error: 'this agent cannot be stopped from here' });
+      return send(res, 200, {});
+    }
+
+    if (!live) return send(res, 409, { error: 'AgentWatch does not own a terminal for this agent' });
+    if (onAgent[2] === 'interrupt') {
+      live.interrupt();
+      return send(res, 200, {});
+    }
+    // In Claude Code and Codex these start a shell command or change settings, past every approval.
+    if (fromPhone && /^[!/]/.test(cleanMessage(text('text') ?? ''))) {
+      return send(res, 403, { error: 'commands starting with ! or / can only be typed on the computer' });
+    }
+    // Typing into a question would answer it, possibly approving something by accident.
+    if (agent.blocked || live.prompt || approvals.has(agent.id)) return send(res, 409, { error: 'it is asking a question: answer it in the terminal' });
+    if (agent.id.startsWith('term:') && (agent.source === 'claude' || agent.source === 'codex')) {
+      return send(res, 409, { error: 'no session yet: type in the terminal first' });
+    }
+    await live.send(text('text') ?? '');
+    return send(res, 200, {});
+  }
+
+  /** Replay what the terminal has shown, then follow it. */
+  function follow(req: http.IncomingMessage, res: http.ServerResponse, terminal: Terminal) {
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
+    const write = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    const others = terminal.listenerCount('data');
+    // If someone was attached before, the program's questions to the terminal were answered then.
+    write('replay', { data: terminal.buffer, answered: attached.has(terminal), shared: others > 0 });
+    attached.add(terminal);
+
+    if (terminal.exited) write('exit', { code: terminal.exitCode });
+    const onData = (data: string) => write('data', data);
+    const onExit = (code: number) => write('exit', { code });
+    terminal.on('data', onData);
+    terminal.on('exit', onExit);
+    const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+    req.on('close', () => {
+      clearInterval(ping);
+      terminal.off('data', onData);
+      terminal.off('exit', onExit);
+    });
+  }
+
+  function stream(req: http.IncomingMessage, res: http.ServerResponse, device?: string) {
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': 'text/event-stream',
+      Connection: 'keep-alive',
+    });
+    const write = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    // A removed phone is cut off at once, not at its next request.
+    const onRevoked = (id: string) => void (id === device && res.destroy());
+    if (device) phone!.devices.on('revoked', onRevoked);
+    write('me', { phone: !!device });
+    write('snapshot', store.list());
+    write('approvals', approvals.list());
+    write('models', store.models);
+    const onModels = (m: string[]) => write('models', m);
+    const onTasks = () => write('tasks', { tasks: opts.tasks?.list() ?? [], week: opts.tasks?.week() });
+    onTasks();
+    opts.tasks?.on('change', onTasks);
+    store.on('models', onModels);
+    watchers++;
+    const onApprovals = () => write('approvals', approvals.list());
+    approvals.on('change', onApprovals);
+
+    const onAgent = (a: unknown) => write('agent', a);
+    const onRemoved = (id: string) => write('removed', { id });
+    const onEvent = (e: unknown) => write('event', e);
+    store.on('agent', onAgent);
+    store.on('removed', onRemoved);
+    store.on('event', onEvent);
+    const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+
+    req.on('close', () => {
+      clearInterval(ping);
+      phone?.devices.off('revoked', onRevoked);
+      store.off('agent', onAgent);
+      store.off('removed', onRemoved);
+      store.off('event', onEvent);
+      store.off('models', onModels);
+      opts.tasks?.off('change', onTasks);
+      approvals.off('change', onApprovals);
+      // With no page open, hand Claude's questions back to Claude.
+      if (--watchers === 0) approvals.withdrawWhere((a) => !a.terminalId);
+    });
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port ?? 7317, host, resolve);
+  });
+  const { port } = server.address() as AddressInfo;
+  allowedHosts = new Set([`${host}:${port}`, `localhost:${port}`]);
+
+  if (phone) {
+    await new Promise<void>((resolve, reject) => {
+      phoneServer!.once('error', reject);
+      phoneServer!.listen(phone.port, phone.host, resolve);
+    });
+    phoneHost = `${phone.host}:${(phoneServer!.address() as AddressInfo).port}`;
+  }
+
+  return {
+    url: `http://${host}:${port}/`,
+    token,
+    adminToken,
+    phoneUrl: phone && `https://${phoneHost}/`,
+    windowLink,
+    close: async () => {
+      for (const s of [server, phoneServer]) {
+        if (!s) continue;
+        s.closeAllConnections();
+        await new Promise((resolve) => s.close(resolve));
+      }
+    },
+  };
+}
