@@ -115,7 +115,7 @@ tr.finished td { color: var(--muted); }
 
 
 /* The list narrows when the panel is open: the panel already shows the last actions. */
-.with-detail :is(th, td):is(:nth-child(4), :nth-child(5)) { display: none; }
+.with-detail :is(th, td):is(:nth-child(4), :nth-child(5), :nth-child(6)) { display: none; }
 
 #detail {
   position: sticky;
@@ -159,7 +159,14 @@ button {
 #feed .error { color: var(--waiting); }
 
 
-#notify { margin-left: auto; align-self: center; }
+#group-by { margin-left: auto; align-self: center; }
+#group-by[aria-pressed="true"] { background: var(--row-hover); font-weight: 600; }
+#notify { align-self: center; }
+header { flex-wrap: wrap; }
+.warn { color: var(--waiting); }
+.pipeline { margin-left: 14px; font-weight: 400; font-size: 12px; color: var(--muted); }
+.pipeline b { color: var(--fg); }
+tr.group select { width: auto; margin-left: 10px; padding: 1px 4px; font-size: 12px; font-weight: 400; }
 #new-agent { align-self: center; }
 #goal { margin: 0; padding: 8px 14px 0; font-size: 13px; }
 #plan {

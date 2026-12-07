@@ -15,6 +15,8 @@
     <h1>AgentWatch</h1>
     <span id="connection" class="conn">connecting…</span>
     <span id="models" class="conn" hidden></span>
+    <span id="week" class="conn" hidden></span>
+    <button id="group-by" type="button" aria-pressed="false">Group by task</button>
     <button id="notify" type="button" aria-pressed="false" hidden>Notifications: off</button>
     <button id="new-agent" type="button" hidden>+ New agent</button>
   </header>
@@ -35,6 +37,7 @@
           <th>Status</th>
           <th>Last action</th>
           <th class="num">Context</th>
+          <th class="num" title="Estimated at API prices">Cost</th>
           <th class="num">Active</th>
         </tr>
       </thead>

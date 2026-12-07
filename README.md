@@ -5,7 +5,7 @@ One live view of every AI agent you are running: what each one is doing, how the
 - **Across vendors at once:** Claude Code, Codex, Antigravity and local models.
 - **Cross-platform:** Linux, Windows and macOS, with the phone as a remote control.
 
-**Status: phase 7 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. Local models show up through a small proxy. The desktop window and tray icon (phase 6) are not built yet.
+**Status: phase 8 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live. Agents started through AgentWatch can also be messaged, interrupted and stopped, and you can approve or deny what agents want to do. It shows each agent's plan or goal and can notify you. Local models show up through a small proxy. Each branch is tracked as a task with a pipeline stage and an estimated cost. The desktop window and tray icon (phase 6) are not built yet.
 
 How a parent is found:
 
@@ -67,7 +67,9 @@ Claude carries on as it normally would whenever AgentWatch is closed, no page is
 
 - `ask` makes Claude ask even where its own settings or auto mode would not. In a non-interactive run (`claude -p`) with nobody to ask, that means refused.
 - `deny` refuses. `allow` skips the question, but Claude's own deny and ask rules still apply, and an `allow` never covers a chained or redirected command.
-- The defaults only ask: pushes, `rm -rf`, migrations, deploys and secret files. They are a reminder, not a sandbox: a command can be written so no pattern recognises it.
+- The defaults only ask: pushes, `gh pr merge`, `rm -rf`, migrations, deploys, secret files, and changes to files whose path points at authentication, payments or credentials. They are a reminder, not a sandbox: a command can be written so no pattern recognises it.
+
+The defaults are written to `rules.json` the first time AgentWatch runs. If yours is from an earlier version, delete it to get the current ones, or add the new lines by hand.
 
 **Codex** needs no setup for agents started through AgentWatch: its approval question is read from the terminal and shown the same way. The rules above do not apply to Codex.
 
@@ -77,6 +79,18 @@ Approvals are only accepted from the page, not with the token on disk. Still, an
 
 - **Plan tab:** Claude Code plans (from `~/.claude/plans`) and Codex checklists. Codex goals show above the activity feed.
 - **Notifications:** turn them on with the button in the header. While you are looking elsewhere, it tells you when an agent needs a decision, asks a question or finishes its turn. They need the page to stay open, and leave out commands and prompts.
+
+## Roles, tasks and cost
+
+This follows the [operating plan](docs/OPERATING_PLAN.md).
+
+- **Task:** a git branch other than `main` or `master`. **Group by task** shows each one with its stage: spec, plan, implement, test, review, merge, merged.
+- **Role:** the subagent's name (`planner`, `implementer`, `test-writer`, `reviewer`), or `aw run --role`. The roles working on a task move its stage; you can always set it yourself. With no role to go on, it says "implement".
+- **Costly model:** a warning when a role runs on a higher model tier than the plan gives it.
+- **Plan gate:** with the hooks installed, a Claude plan appears as "Plan ready, approve?". No rule can approve it for you.
+- **Merge gate:** when a reviewer finishes, the task asks "Merge?". AgentWatch does not merge or read CI: you check the pull request and say when it is merged. An agent running `gh pr merge` is also asked about.
+- **Cost:** Claude tokens at API prices, per agent, per task and per merged task over 7 days. On a subscription you do not pay these amounts. Codex and local models are not priced, and a `+` marks a total that leaves something out. Only sessions seen while AgentWatch was running are counted. Tasks are kept in `~/.agentwatch/tasks.json`.
+- **Support and marketing:** `aw run --function support claude` lists an agent under that function instead of its repository.
 
 ## Local models
 

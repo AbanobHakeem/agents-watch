@@ -36,3 +36,22 @@ function mainRepoOf(dir: string, dotGit: string): string {
   }
   return dir;
 }
+
+/** The branch checked out in this folder; undefined when detached or not in a repository. */
+export function branchOf(cwd: string): string | undefined {
+  if (!path.isAbsolute(cwd)) return undefined;
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    let gitDir = path.join(dir, '.git');
+    try {
+      // In a linked worktree .git is a file naming the folder that holds its HEAD.
+      if (!fs.statSync(gitDir).isDirectory()) {
+        const target = fs.readFileSync(gitDir, 'utf8').match(/^gitdir:\s*(.+?)\s*$/m)?.[1];
+        if (!target) return undefined;
+        gitDir = path.resolve(dir, target);
+      }
+      return fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').match(/^ref: refs\/heads\/(.+?)\s*$/m)?.[1];
+    } catch {
+      if (path.dirname(dir) === dir) return undefined;
+    }
+  }
+}

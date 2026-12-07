@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { tierWarning } from './roles.ts';
 import type { Agent, AgentEvent } from './types.ts';
 
 const MAX_EVENTS_PER_AGENT = 200;
@@ -9,7 +10,7 @@ export interface Plan {
   text?: string;
 }
 
-export type Notes = Partial<Pick<Agent, 'parentId' | 'role' | 'terminalId' | 'terminalExited'>>;
+export type Notes = Partial<Pick<Agent, 'parentId' | 'role' | 'terminalId' | 'terminalExited' | 'stage' | 'area' | 'branch'>>;
 
 export interface StoreEvents {
   agent: [Agent];
@@ -57,6 +58,9 @@ export class Store extends EventEmitter<StoreEvents> {
   /** Create or update an agent. Only emits when something actually changed. */
   upsert(incoming: Agent): void {
     const agent = this.withNotes(incoming);
+    const warning = tierWarning(agent.role, agent.model);
+    if (warning) agent.tierWarning = warning;
+    else delete agent.tierWarning;
     const before = this.agents.get(agent.id);
     if (before && JSON.stringify(before) === JSON.stringify(agent)) return;
     this.agents.set(agent.id, agent);
@@ -65,11 +69,14 @@ export class Store extends EventEmitter<StoreEvents> {
 
   private withNotes(agent: Agent): Agent {
     const notes = this.notes.get(agent.id);
-    if (!notes) return agent;
+    if (!notes) return { ...agent };
     const merged: Agent = { ...agent };
     // A parent or role the tool recorded itself always wins.
     merged.parentId ??= notes.parentId;
     merged.role ??= notes.role;
+    merged.area ??= notes.area;
+    merged.branch ??= notes.branch;
+    merged.stage = notes.stage ?? agent.stage;
     merged.terminalId = notes.terminalId ?? agent.terminalId;
     merged.terminalExited = notes.terminalExited ?? agent.terminalExited;
     return merged;

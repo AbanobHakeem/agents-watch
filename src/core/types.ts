@@ -1,5 +1,7 @@
 // The common shape every adapter produces. See PLAN.md, "The common shape".
 
+import type { Stage } from './roles.ts';
+
 export type Source = 'claude' | 'codex' | 'antigravity' | 'cursor' | 'local' | 'unknown';
 
 export type Status = 'running' | 'waiting' | 'idle' | 'finished' | 'unknown';
@@ -24,6 +26,16 @@ export interface Agent {
   /** What kind of subagent this is, e.g. "Explore". */
   role?: string;
   model?: string;
+  /** Why this role should not be on this model. */
+  tierWarning?: string;
+  /** Git branch the agent is working on, when its tool records it. */
+  branch?: string;
+  /** Where its task stands in the pipeline. */
+  stage?: Stage;
+  /** Estimated at API prices. `partial` means some of it used a model with no known price. */
+  cost?: { usd: number; partial?: boolean; byBranch?: Record<string, number> };
+  /** Function such as "support" or "marketing", for agents not grouped by repository. */
+  area?: string;
   title?: string;
   parentId?: string;
   startedAt?: string;

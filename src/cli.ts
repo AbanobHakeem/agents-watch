@@ -9,7 +9,7 @@ import { readServiceFile, type ServiceFile } from './platform/runtime.ts';
 const DETACH = '\x1d'; // Ctrl+]
 
 const USAGE = `Usage:
-  aw run [--role <name>] [--parent <agent id>] <command> [arguments...]
+  aw run [--role <name>] [--function <name>] [--parent <agent id>] <command> [arguments...]
   aw ls
   aw attach <terminal id>
   aw hooks install | uninstall | status    approve Claude's actions from the page
@@ -17,6 +17,7 @@ const USAGE = `Usage:
 Examples:
   aw run claude
   aw run --role reviewer codex
+  aw run --function support claude       listed under "support", not under its folder
 
 While attached, Ctrl+] leaves the agent running and returns to your shell.`;
 
@@ -141,8 +142,8 @@ async function main(argv: string[]): Promise<void> {
   const options: Record<string, string> = {};
   while (rest[0]?.startsWith('--')) {
     const name = rest.shift()!.slice(2);
-    if (name !== 'role' && name !== 'parent') fail(USAGE);
-    options[name] = rest.shift() ?? fail(USAGE);
+    if (name !== 'role' && name !== 'parent' && name !== 'function') fail(USAGE);
+    options[name === 'function' ? 'area' : name] = rest.shift() ?? fail(USAGE);
   }
   const [command, ...args] = rest;
   if (!command) fail(USAGE);

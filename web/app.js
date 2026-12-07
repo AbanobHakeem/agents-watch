@@ -5,6 +5,10 @@ import { agentsToAnnounce } from './notify.js';
 import { openTerminal } from './terminal.js';
 import { buildTree } from './tree.js';
 
+const STAGES = ['spec', 'plan', 'implement', 'test', 'review', 'merge', 'merged'];
+const GATE_FRESH_MS = 7 * 24 * 60 * 60_000;
+const GROUP_KEY = 'aw-group';
+
 const STATUS_LABEL = {
   running: 'running',
   waiting: 'waiting for you',
@@ -33,6 +37,9 @@ let terminalView;
 /** Set after "New agent", until its row arrives. */
 let openWhenSeen;
 let approvals = [];
+let tasks = new Map();
+let tasksSeen = false;
+let groupBy = localStorage.getItem(GROUP_KEY) === 'task' ? 'task' : 'repo';
 const tbody = document.querySelector('#agents tbody');
 const connEl = document.getElementById('connection');
 
@@ -70,6 +77,12 @@ function kTokens(n) {
   return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 }
 
+function money(cost) {
+  if (!cost) return '';
+  const amount = cost.usd > 0 && cost.usd < 0.01 ? '<$0.01' : `$${cost.usd.toFixed(2)}`;
+  return cost.partial ? `${amount}+` : amount;
+}
+
 function agentRow({ agent: a, depth, children }, group) {
   const tr = el('tr', a.id === selectedId ? `${a.status} selected` : a.status);
   tr.title = a.cwd ?? '';
@@ -87,12 +100,20 @@ function agentRow({ agent: a, depth, children }, group) {
   const label = el('span', 'source', SOURCE_LABEL[a.source] ?? a.source);
   const details = [
     a.role,
+    // In task view the group says this already.
+    groupBy === 'repo' && tasks.has(`${a.repo}\n${a.branch}`) ? `${a.branch}: ${a.stage}` : '',
     a.model,
     a.pid ? `pid ${a.pid}` : '',
     // Say where a child works when that differs from the group it is shown in.
-    (a.repo ?? a.cwd ?? '') !== group.key ? a.project : '',
+    (a.repo ?? a.cwd ?? '') !== group.key.split('\n')[0] && !a.area ? a.project : '',
   ];
-  label.append(el('span', 'sub', details.filter(Boolean).join(' · ')));
+  const sub = el('span', 'sub', details.filter(Boolean).join(' · '));
+  if (a.tierWarning) {
+    const warning = el('span', 'warn', ' ▲ costly model');
+    warning.title = a.tierWarning;
+    sub.append(warning);
+  }
+  label.append(sub);
   name.append(toggle, el('span', `dot ${a.status}`), label);
 
   tr.append(
@@ -101,6 +122,7 @@ function agentRow({ agent: a, depth, children }, group) {
     el('td', 'status', a.blocked ? `needs you: ${a.blocked}` : (STATUS_LABEL[a.status] ?? a.status)),
     el('td', 'action', a.lastAction ?? ''),
     el('td', 'num', kTokens(a.contextTokens)),
+    el('td', 'num', money(a.cost)),
     el('td', 'num', ago(a.lastEventAt)),
   );
   return tr;
@@ -108,20 +130,44 @@ function agentRow({ agent: a, depth, children }, group) {
 
 function groupRow(group) {
   const tr = el('tr', 'group');
-  const th = el('th', '', `${group.name}/`);
-  th.colSpan = 6;
-  th.title = group.key;
+  const th = el('th', '', group.name);
+  th.colSpan = 7;
+  th.title = group.key.replace('\n', ' · ');
   th.append(el('span', 'count', `${group.count} ${group.count === 1 ? 'agent' : 'agents'}`));
+  const task = groupBy === 'task' ? tasks.get(group.key) : undefined;
+  if (task) th.append(pipeline(task), stagePicker(task), el('span', 'count', money(task.cost)));
   tr.append(th);
   return tr;
 }
 
+function pipeline(task) {
+  const line = el('span', 'pipeline');
+  STAGES.forEach((stage, i) => {
+    line.append(i ? ' → ' : '', el(stage === task.stage ? 'b' : 'span', '', stage));
+  });
+  return line;
+}
+
+function stagePicker(task) {
+  const picker = el('select');
+  picker.dataset.task = task.key;
+  picker.setAttribute('aria-label', `Stage of ${task.branch}`);
+  picker.append(...STAGES.map((s) => new Option(s, s, false, s === task.stage)));
+  return picker;
+}
+
+async function setStage(key, stage) {
+  await post('/api/tasks', { key, stage });
+}
+
 function render() {
+  // Rebuilding the table would close a stage list you have open.
+  if (document.activeElement?.matches('#agents select')) return;
   // An agent with an open request shows as needing you, which also moves it to the top.
   const shown = [...agents.values()].map((a) =>
     approvals.some((r) => forAgent(r, a)) ? { ...a, status: 'waiting', blocked: 'approval' } : a,
   );
-  const groups = buildTree(shown, collapsed);
+  const groups = buildTree(shown, collapsed, groupBy);
   document.getElementById('empty').hidden = groups.length > 0;
   const rows = groups.flatMap((g) => [groupRow(g), ...g.rows.map((r) => agentRow(r, g))]);
   // Rows are rebuilt on every update, so put keyboard focus back where it was.
@@ -139,7 +185,11 @@ function renderDetailHead() {
     SOURCE_LABEL[a.source] ?? a.source,
     a.project,
     STATUS_LABEL[a.status] ?? a.status,
+    a.model,
+    a.stage ? `${a.branch}: ${a.stage}` : '',
     a.tokens?.output ? `${kTokens(a.tokens.output)} tokens out` : '',
+    a.cost ? `about ${money(a.cost)} at API prices` : '',
+    a.tierWarning,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -403,6 +453,28 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+tbody.addEventListener('change', async (e) => {
+  const key = e.target.dataset.task;
+  if (!key) return;
+  const stage = e.target.value;
+  e.target.blur();
+  await setStage(key, stage).catch(() => {});
+  render();
+});
+tbody.addEventListener('focusout', (e) => {
+  if (e.target.matches('select')) setTimeout(render);
+});
+
+const groupButton = document.getElementById('group-by');
+const renderGroupButton = () => groupButton.setAttribute('aria-pressed', String(groupBy === 'task'));
+groupButton.addEventListener('click', () => {
+  groupBy = groupBy === 'task' ? 'repo' : 'task';
+  localStorage.setItem(GROUP_KEY, groupBy);
+  renderGroupButton();
+  render();
+});
+renderGroupButton();
+
 const requestsEl = document.getElementById('requests');
 const cards = new Map();
 
@@ -437,25 +509,59 @@ function requestCard(r) {
     buttons.append(show);
   }
   const note = el('p', 'sub', r.canApprove ? '' : 'Answer this one in the agent’s own window.');
+  if (r.gate) card.classList.add('gate');
   card.append(el('h3', '', `${who} wants to ${r.summary}`), el('pre', '', r.detail), buttons, note);
   return card;
 }
 
+/** The second human gate: a reviewed task waits for you to merge it. */
+function mergeCard(task) {
+  const card = el('article', 'request gate');
+  const buttons = el('div', 'actions');
+  const note = el('p', 'sub');
+  for (const [label, stage, style] of [['I merged it', 'merged', 'allow'], ['Not yet', 'implement', '']]) {
+    const b = el('button', style, label);
+    b.type = 'button';
+    b.disabled = true;
+    setTimeout(() => (b.disabled = false), 700);
+    b.addEventListener('click', () => void setStage(task.key, stage).catch((err) => (note.textContent = err.message)));
+    buttons.append(b);
+  }
+  const folder = task.repo.split(/[\\/]+/).filter(Boolean).at(-1);
+  card.append(
+    el('h3', '', `${folder} · ${task.branch}: review finished. Merge?`),
+    el('p', '', [
+      'Check that the pull request is green, then merge it where you normally do. AgentWatch does not merge or read CI.',
+      task.cost ? `Spent so far: about ${money(task.cost)}.` : '',
+    ].join(' ')),
+    buttons,
+    note,
+  );
+  return card;
+}
+
+const mergeGates = () =>
+  [...tasks.values()].filter((t) => t.stage === 'merge' && Date.now() - Date.parse(t.updatedAt) < GATE_FRESH_MS);
+
 function renderRequests() {
+  const wanted = new Map([
+    ...approvals.map((r) => [r.id, () => requestCard(r)]),
+    ...mergeGates().map((t) => [`task:${t.key}`, () => mergeCard(t)]),
+  ]);
   for (const [id, card] of cards) {
-    if (!approvals.some((r) => r.id === id)) {
+    if (!wanted.has(id)) {
       card.remove();
       cards.delete(id);
     }
   }
   // Existing cards are left in place, so nothing moves while you read one.
-  for (const r of approvals) {
-    if (cards.has(r.id)) continue;
-    const card = requestCard(r);
-    cards.set(r.id, card);
+  for (const [id, make] of wanted) {
+    if (cards.has(id)) continue;
+    const card = make();
+    cards.set(id, card);
     requestsEl.append(card);
   }
-  document.title = approvals.length ? `(${approvals.length}) AgentWatch` : 'AgentWatch';
+  document.title = wanted.size ? `(${wanted.size}) AgentWatch` : 'AgentWatch';
 }
 
 const notifyButton = document.getElementById('notify');
@@ -523,6 +629,21 @@ function connect() {
     const line = document.getElementById('models');
     line.hidden = !models.length;
     line.textContent = `Local models loaded: ${models.join(', ')}`;
+  });
+  source.addEventListener('tasks', (e) => {
+    const { tasks: next, week } = JSON.parse(e.data);
+    const before = new Set(mergeGates().map((t) => t.key));
+    tasks = new Map(next.map((t) => [t.key, t]));
+    for (const t of mergeGates()) {
+      if (tasksSeen && !before.has(t.key)) notify('A task is ready to merge', t.branch, t.key);
+    }
+    tasksSeen = true;
+    const line = document.getElementById('week');
+    line.hidden = !week?.merged;
+    const each = week?.costPerMerge === undefined ? '' : `, about ${money({ usd: week.costPerMerge })} each`;
+    line.textContent = `Merged in 7 days: ${week?.merged}${each}`;
+    renderRequests();
+    render();
   });
   source.addEventListener('approvals', (e) => {
     const next = JSON.parse(e.data);

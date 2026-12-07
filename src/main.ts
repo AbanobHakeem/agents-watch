@@ -7,6 +7,7 @@ import { linkByProcessTree } from './core/hierarchy.ts';
 import { withdrawAnswered } from './core/hook-handler.ts';
 import { loadRules } from './core/rules.ts';
 import { Store } from './core/store.ts';
+import { Tasks } from './core/tasks.ts';
 import { Terminals } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
 import { hooksInstalled } from './platform/claude-hooks.ts';
@@ -22,9 +23,12 @@ const claude = new ClaudeAdapter(store, scanner, paths.claude);
 const codex = new CodexAdapter(store, scanner, paths.codex);
 
 const approvals = new Approvals();
+const dataDir = path.dirname(serviceFilePath());
+// Made before the adapters start, so it sees every agent.
+const tasks = new Tasks(store, path.join(dataDir, 'tasks.json'));
 const terminals = new Terminals(store, undefined, approvals);
 withdrawAnswered(store, approvals);
-const rulesFile = path.join(path.dirname(serviceFilePath()), 'rules.json');
+const rulesFile = path.join(dataDir, 'rules.json');
 const rules = () => loadRules(rulesFile);
 
 scanner.on('scan', () => {
@@ -49,7 +53,7 @@ function stopExternal(agent: Agent): boolean {
   }
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
@@ -79,6 +83,7 @@ const shutdown = async () => {
   scanner.stop();
   terminals.stopAll(); // they live in this process and cannot outlast it
   removeServiceFile();
+  tasks.flush();
   approvals.withdrawWhere(() => true); // hand open questions back to Claude
   await new Promise((resolve) => setImmediate(resolve));
   await claude.stop();

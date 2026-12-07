@@ -16,6 +16,7 @@ export interface Rule {
 }
 
 const FILES = 'Read|Edit|Write|NotebookEdit';
+const CHANGES = 'Edit|Write|NotebookEdit';
 const ask = (tool: string, match: string): Rule => ({ action: 'ask', tool, match });
 
 /** From the operating plan: a human approves migrations, deploys, secrets and anything hard to undo. */
@@ -34,6 +35,11 @@ export const DEFAULT_RULES: Rule[] = [
   ask(FILES, '*.env.*'),
   ask(FILES, '*.pem'),
   ask(FILES, '*id_rsa*'),
+  ask('Bash', 'gh pr merge*'),
+  // Changes (not reads) to authentication, payments, secrets and migrations.
+  ...['*/auth/*', '*authentication*', '*payment*', '*billing*', '*secret*', '*credential*', '*/migrations/*'].map((match) =>
+    ask(CHANGES, match),
+  ),
 ];
 
 /** Changing these would change what gets approved, so no "allow" rule covers them. */
@@ -43,7 +49,8 @@ const COMPOUND = /[;&|`<>\n]|\$\(/;
 function subjectOf(tool: string, input: Record<string, unknown>): string {
   const text = input.command ?? input.file_path ?? input.notebook_path ?? input.url ?? input.path;
   if (typeof text !== 'string') return JSON.stringify(input);
-  return tool === 'Bash' ? text.trim() : path.normalize(text);
+  // One kind of slash, so the same patterns work on Windows.
+  return tool === 'Bash' ? text.trim() : path.normalize(text).replace(/\\/g, '/');
 }
 
 function glob(pattern: string, ignoreCase: boolean): RegExp {

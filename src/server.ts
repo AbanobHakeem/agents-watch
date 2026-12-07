@@ -11,6 +11,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Approvals } from './core/approvals.ts';
 import { handleHook } from './core/hook-handler.ts';
+import { STAGES, type Stage } from './core/roles.ts';
+import type { Tasks } from './core/tasks.ts';
 import { DEFAULT_RULES, type Rule } from './core/rules.ts';
 import type { Store } from './core/store.ts';
 import type { Terminal, Terminals } from './core/terminals.ts';
@@ -55,6 +57,7 @@ export interface ServerOptions {
   /** Without it the service only watches. */
   terminals?: Terminals;
   approvals?: Approvals;
+  tasks?: Tasks;
   rules?: () => Rule[];
   /** Stop an agent AgentWatch did not start. Returns false when it cannot. */
   stopExternal?: (agent: Agent) => boolean;
@@ -232,6 +235,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return send(res, 200, {});
     }
 
+    if (pathname === '/api/tasks') {
+      // The merge gate is yours, so like approvals this is not for the token on disk.
+      if (admin) return send(res, 403, { error: 'change stages from the AgentWatch page' });
+      const { key, stage } = body;
+      if (typeof key !== 'string' || !STAGES.includes(stage as Stage)) {
+        return send(res, 400, { error: 'key and a known stage are required' });
+      }
+      if (!opts.tasks?.setStage(key, stage as Stage)) return send(res, 404, { error: 'no such task' });
+      return send(res, 200, {});
+    }
+
     if (!terminals) return send(res, 404, { error: 'not found' });
     const text = (key: string) => (typeof body[key] === 'string' ? (body[key] as string) : undefined);
     const size = (key: string) => (Number.isFinite(body[key]) ? (body[key] as number) : undefined);
@@ -256,6 +270,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           rows: size('rows'),
           role: text('role'),
           parentId: text('parent'),
+          area: text('area'),
         });
         return send(res, 201, describe(terminal));
       } catch (err) {
@@ -332,6 +347,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     write('approvals', approvals.list());
     write('models', store.models);
     const onModels = (m: string[]) => write('models', m);
+    const onTasks = () => write('tasks', { tasks: opts.tasks?.list() ?? [], week: opts.tasks?.week() });
+    onTasks();
+    opts.tasks?.on('change', onTasks);
     store.on('models', onModels);
     watchers++;
     const onApprovals = () => write('approvals', approvals.list());
@@ -351,6 +369,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       store.off('removed', onRemoved);
       store.off('event', onEvent);
       store.off('models', onModels);
+      opts.tasks?.off('change', onTasks);
       approvals.off('change', onApprovals);
       // With no page open, hand Claude's questions back to Claude.
       if (--watchers === 0) approvals.withdrawWhere((a) => !a.terminalId);

@@ -7,7 +7,10 @@ import type { Store } from './store.ts';
 const HOLD_MS = 9 * 60_000; // a little less than the hook's own timeout
 const MAX_DETAIL = 20_000;
 /** These are questions to you, not permissions: yes or no from a button would not answer them. */
-const ASKS_ITSELF = ['AskUserQuestion', 'ExitPlanMode'];
+const ASKS_ITSELF = ['AskUserQuestion'];
+/** The first of the two human gates: no rule may pass it for you. */
+const PLAN_TOOL = 'ExitPlanMode';
+const MERGE_COMMAND = /(^|[;&|\n]\s*)gh\s+pr\s+merge\b/;
 
 export interface HookContext {
   approvals: Approvals;
@@ -18,13 +21,20 @@ export interface HookContext {
 
 export function describeRequest(tool: string, input: Record<string, unknown>) {
   const command = typeof input.command === 'string' ? input.command : undefined;
+  const plan = tool === PLAN_TOOL && typeof input.plan === 'string' ? input.plan : undefined;
+  const gate: 'plan' | 'merge' | undefined =
+    tool === PLAN_TOOL ? 'plan' : tool === 'Bash' && command && MERGE_COMMAND.test(command) ? 'merge' : undefined;
   const target = input.file_path ?? input.notebook_path ?? input.url;
   const summary =
+    gate === 'plan' ? 'start building. Plan ready, approve?' :
+    gate === 'merge' ? 'merge a pull request. PR green and reviewed?' :
     tool === 'Bash' ? 'run a command' : typeof target === 'string' ? `use ${tool} on ${target}` : `use ${tool}`;
-  const full = tool === 'Bash' && command !== undefined ? command : JSON.stringify(input, null, 2);
+  const full = plan ?? (tool === 'Bash' && command !== undefined ? command : JSON.stringify(input, null, 2));
   const shown = full.length > MAX_DETAIL ? `${full.slice(0, MAX_DETAIL)}\n…[too long to show here]` : full;
   // Never offer to approve something that cannot be shown in full.
-  return { summary, detail: shown, canApprove: full.length <= MAX_DETAIL && !full.includes('…[cut]') };
+  // A plan that did not arrive cannot be read, so it cannot be approved here either.
+  const complete = full.length <= MAX_DETAIL && !full.includes('…[cut]') && (gate !== 'plan' || !!plan?.trim());
+  return { summary, detail: shown, canApprove: complete, ...(gate && { gate }) };
 }
 
 const decided = (behavior: 'allow' | 'deny') => ({
@@ -39,7 +49,8 @@ export async function handleHook(input: any, ctx: HookContext, gone: AbortSignal
   const { hook_event_name: event, tool_name: tool, session_id: session, agent_id: subagent } = input ?? {};
   if (typeof tool !== 'string' || typeof session !== 'string') return undefined;
   const toolInput = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {};
-  const action = evaluate(ctx.rules(), tool, toolInput);
+  const ruled = evaluate(ctx.rules(), tool, toolInput);
+  const action = tool === PLAN_TOOL && ruled === 'allow' ? undefined : ruled;
 
   if (event === 'PreToolUse') {
     return action && {

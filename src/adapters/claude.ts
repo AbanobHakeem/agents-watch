@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { watch, type FSWatcher } from 'chokidar';
+import { costOf } from '../core/pricing.ts';
 import type { Store } from '../core/store.ts';
 import { emptyTokens, type Agent, type TokenTotals } from '../core/types.ts';
 import type { AgentPaths } from '../platform/paths.ts';
@@ -37,6 +38,10 @@ interface TranscriptState {
   seenMessages: Set<string>;
   tokens: TokenTotals;
   contextTokens?: number;
+  branch?: string;
+  /** Estimated dollars, by the branch the work was done on ('' when unknown). */
+  spent: Map<string, number>;
+  unpriced?: boolean;
   title?: string;
   model?: string;
   startedAt?: string;
@@ -61,7 +66,14 @@ interface SessionState extends TranscriptState {
 }
 
 function emptyTranscript(agentId: string): TranscriptState {
-  return { agentId, loaded: false, seenMessages: new Set(), tokens: emptyTokens(), spawns: new Set() };
+  return { agentId, loaded: false, seenMessages: new Set(), tokens: emptyTokens(), spawns: new Set(), spent: new Map() };
+}
+
+function costSoFar(state: TranscriptState): Agent['cost'] {
+  if (!state.spent.size) return undefined;
+  const byBranch = Object.fromEntries([...state.spent].filter(([branch]) => branch));
+  const usd = [...state.spent.values()].reduce((a, b) => a + b, 0);
+  return { usd, byBranch, ...(state.unpriced && { partial: true }) };
 }
 
 export class ClaudeAdapter {
@@ -212,6 +224,7 @@ export class ClaudeAdapter {
     if (!parsed) return;
     if (parsed.title) state.title = parsed.title;
     if (parsed.model) state.model = parsed.model;
+    if (parsed.branch) state.branch = parsed.branch;
     state.startedAt ??= parsed.time;
     for (const id of parsed.spawns ?? []) state.spawns.add(id);
     if (parsed.plan) this.notePlan(state, parsed.plan);
@@ -223,6 +236,11 @@ export class ClaudeAdapter {
       state.tokens.cacheRead += u.cacheRead;
       state.tokens.cacheWrite += u.cacheWrite;
       state.contextTokens = u.input + u.cacheRead + u.cacheWrite;
+      const usd = costOf(parsed.model, { ...u, write1h: parsed.write1h, fast: parsed.fast });
+      const branch = state.branch ?? '';
+      if (usd !== undefined) state.spent.set(branch, (state.spent.get(branch) ?? 0) + usd);
+      // Lines Claude Code writes itself carry no model and cost nothing.
+      else if (u.input + u.output + u.cacheRead + u.cacheWrite > 0) state.unpriced = true;
     }
     for (const ev of parsed.events) {
       const time = parsed.time ?? new Date().toISOString();
@@ -355,6 +373,8 @@ export class ClaudeAdapter {
       lastAction: state.lastAction,
       tokens: { ...state.tokens },
       contextTokens: state.contextTokens,
+      branch: state.branch,
+      cost: costSoFar(state),
     };
   }
 }

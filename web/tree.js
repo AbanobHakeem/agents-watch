@@ -4,12 +4,22 @@ const RANK = { waiting: 0, running: 1, unknown: 2, idle: 3, finished: 4 };
 
 const baseName = (p) => p.split(/[\\/]+/).filter(Boolean).at(-1) ?? p;
 
+/** Which group a top-level agent belongs to. Functions such as support replace the repository. */
+function groupOf(a, by) {
+  if (a.area) return { key: `area:${a.area}`, name: a.area };
+  const folder = a.repo ?? a.cwd ?? '';
+  const name = folder ? `${baseName(folder)}/` : 'no folder';
+  if (by !== 'task' || !a.repo || !a.branch) return { key: folder, name };
+  // The same shape as the service's task key.
+  return { key: `${a.repo}\n${a.branch}`, name: `${name} ${a.branch}` };
+}
+
 /**
  * Returns [{ key, name, count, rows: [{ agent, depth, children }] }]. A child sits under its
  * parent even when it works in another repository. Anything that needs you floats up, along
  * with the parents above it.
  */
-export function buildTree(agents, collapsed = new Set()) {
+export function buildTree(agents, collapsed = new Set(), by = 'repo') {
   const byId = new Map(agents.map((a) => [a.id, a]));
   const children = new Map();
   const roots = [];
@@ -52,8 +62,8 @@ export function buildTree(agents, collapsed = new Set()) {
 
   const groups = new Map();
   const add = (root) => {
-    const key = root.repo ?? root.cwd ?? '';
-    if (!groups.has(key)) groups.set(key, { key, name: key ? baseName(key) : 'no folder', count: 0, rows: [] });
+    const { key, name } = groupOf(root, by);
+    if (!groups.has(key)) groups.set(key, { key, name, count: 0, rows: [] });
     const group = groups.get(key);
     group.count += walk(root, 0, group.rows, false);
   };

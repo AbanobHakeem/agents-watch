@@ -30,6 +30,7 @@ export interface StartOptions {
   rows?: number;
   role?: string;
   parentId?: string;
+  area?: string;
 }
 
 export interface TerminalEvents {
@@ -229,8 +230,8 @@ export class Terminals {
 
     for (const [t, { id }] of found) {
       t.agentId = id;
-      const { role, parentId } = t.options;
-      this.store.annotate(id, { terminalId: t.id, ...(role && { role }), ...(parentId && { parentId }) });
+      const { role, parentId, area } = t.options;
+      this.store.annotate(id, { terminalId: t.id, ...(role && { role }), ...(parentId && { parentId }), ...(area && { area }) });
       this.store.remove(`term:${t.id}`);
     }
   }
@@ -257,7 +258,7 @@ export class Terminals {
   }
 
   private showPlaceholder(t: Terminal): void {
-    const { cwd, role, parentId, command } = t.options;
+    const { cwd, role, parentId, area, command } = t.options;
     const hasAdapter = t.source === 'claude' || t.source === 'codex';
     this.store.upsert({
       id: `term:${t.id}`,
@@ -269,6 +270,7 @@ export class Terminals {
       repo: repoRoot(cwd),
       role,
       parentId,
+      area,
       title: hasAdapter ? 'New session: continue in its terminal' : path.basename(command),
       startedAt: t.startedAt,
       lastEventAt: t.startedAt,

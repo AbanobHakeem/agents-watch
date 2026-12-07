@@ -42,6 +42,10 @@ export interface ParsedLine {
   /** Usage is repeated on every line of a split assistant message; dedupe by this id. */
   messageId?: string;
   usage?: TokenTotals;
+  /** Cache writes kept for an hour, and fast mode: both change the price. */
+  write1h?: number;
+  fast?: boolean;
+  branch?: string;
   events: ParsedEvent[];
   /** Ids of the calls on this line that started a subagent. */
   spawns?: string[];
@@ -116,6 +120,7 @@ export function parseTranscriptLine(line: string): ParsedLine | undefined {
 
   const out: ParsedLine = { events: [] };
   if (typeof d.timestamp === 'string') out.time = d.timestamp;
+  if (typeof d.gitBranch === 'string' && d.gitBranch) out.branch = d.gitBranch;
 
   if (d.type === 'ai-title' && typeof d.aiTitle === 'string') {
     out.title = d.aiTitle;
@@ -147,6 +152,9 @@ export function parseTranscriptLine(line: string): ParsedLine | undefined {
     if (typeof m.model === 'string' && !m.model.startsWith('<')) out.model = m.model;
     if (typeof m.id === 'string') out.messageId = m.id;
     out.usage = usageOf(m.usage);
+    const hour = m.usage?.cache_creation?.ephemeral_1h_input_tokens;
+    if (typeof hour === 'number' && hour > 0) out.write1h = hour;
+    if (m.usage?.speed === 'fast') out.fast = true;
     for (const b of (Array.isArray(m.content) ? m.content : []) as Block[]) {
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
         out.events.push({ kind: 'assistant', summary: oneLine(b.text) });
