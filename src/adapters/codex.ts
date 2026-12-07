@@ -10,6 +10,7 @@ import type { Store } from '../core/store.ts';
 import { emptyTokens, type Agent, type TokenTotals } from '../core/types.ts';
 import type { AgentPaths } from '../platform/paths.ts';
 import { projectName } from '../platform/paths.ts';
+import { repoRoot } from '../platform/repo.ts';
 import { agentSourceOf, type ProcessScanner } from '../platform/processes.ts';
 import { codexStatus, parseRolloutLine, type CodexMeta } from './codex-parse.ts';
 import { LineTail } from './tail.ts';
@@ -163,7 +164,7 @@ export class CodexAdapter {
   private render(state: ThreadState): void {
     const m = state.meta;
     if (!m) return;
-    const title = m.subagent ? `Subagent: ${m.subagent}` : (this.names.get(m.id) ?? state.prompt);
+    const title = m.subagent ? undefined : (this.names.get(m.id) ?? state.prompt);
     const agent: Agent = {
       id: `codex:${m.id}`,
       source: 'codex',
@@ -174,6 +175,8 @@ export class CodexAdapter {
       }),
       cwd: m.cwd,
       project: m.cwd ? projectName(m.cwd) : undefined,
+      repo: m.cwd ? repoRoot(m.cwd) : undefined,
+      role: m.subagent,
       model: state.model,
       title,
       parentId: m.parentId ? `codex:${m.parentId}` : undefined,

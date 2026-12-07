@@ -1,6 +1,7 @@
 // Claude Code adapter. Read-only: it watches Claude's files and never writes to them.
 //   sessions/<pid>.json             one file per live session (its .key siblings are never read)
 //   projects/<project>/<id>.jsonl   the session transcript, one event per line
+//   projects/<project>/<id>/subagents/agent-*.jsonl (+ .meta.json)   one per subagent
 
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -10,22 +11,27 @@ import type { Store } from '../core/store.ts';
 import { emptyTokens, type Agent, type TokenTotals } from '../core/types.ts';
 import type { AgentPaths } from '../platform/paths.ts';
 import { projectName } from '../platform/paths.ts';
+import { repoRoot } from '../platform/repo.ts';
 import type { ProcessScanner } from '../platform/processes.ts';
 import {
   claudeStatus,
   parseSessionFile,
+  parseSubagentMeta,
   parseTranscriptLine,
+  subagentStatus,
   type ClaudeSessionFile,
+  type ClaudeSubagentMeta,
 } from './claude-parse.ts';
 import { LineTail } from './tail.ts';
 
 const FINISHED_KEEP_MS = 10 * 60_000;
 const LOCATE_RETRY_MS = 5_000;
+/** Subagents not written to for this long are left out, so old ones do not bury the live ones. */
+const SUBAGENT_RECENT_MS = 30 * 60_000;
 
-interface SessionState {
+/** What is learned by reading one transcript, of a session or of a subagent. */
+interface TranscriptState {
   agentId: string;
-  session: ClaudeSessionFile;
-  transcript?: string;
   tail?: LineTail;
   loaded: boolean;
   seenMessages: Set<string>;
@@ -33,9 +39,28 @@ interface SessionState {
   contextTokens?: number;
   title?: string;
   model?: string;
+  startedAt?: string;
   lastEventAt?: string;
   lastAction?: string;
+  /** Tool calls in this transcript that started a subagent. */
+  spawns: Set<string>;
+}
+
+interface SubagentState extends TranscriptState {
+  meta?: ClaudeSubagentMeta;
+}
+
+interface SessionState extends TranscriptState {
+  session: ClaudeSessionFile;
+  transcript?: string;
   ended: boolean;
+  /** Keyed by subagent file name without extension. */
+  subagents: Map<string, SubagentState>;
+  scanningSubagents?: boolean;
+}
+
+function emptyTranscript(agentId: string): TranscriptState {
+  return { agentId, loaded: false, seenMessages: new Set(), tokens: emptyTokens(), spawns: new Set() };
 }
 
 export class ClaudeAdapter {
@@ -48,6 +73,7 @@ export class ClaudeAdapter {
   private watchers: FSWatcher[] = [];
   private transcriptWatcher?: FSWatcher;
   private timer?: NodeJS.Timeout;
+  private onScan = () => this.renderAll();
 
   constructor(store: Store, scanner: ProcessScanner, paths: AgentPaths['claude']) {
     this.store = store;
@@ -78,12 +104,13 @@ export class ClaudeAdapter {
     this.watchers.push(this.transcriptWatcher);
 
     // Liveness and "idle after a while" both change without any file changing.
-    this.scanner.on('scan', () => this.renderAll());
+    this.scanner.on('scan', this.onScan);
     this.timer = setInterval(() => this.locateMissingTranscripts(), LOCATE_RETRY_MS);
   }
 
   async stop(): Promise<void> {
     clearInterval(this.timer);
+    this.scanner.off('scan', this.onScan);
     await Promise.all(this.watchers.map((w) => w.close()));
   }
 
@@ -101,12 +128,10 @@ export class ClaudeAdapter {
     let state = this.sessions.get(file);
     if (!state || state.session.sessionId !== session.sessionId) {
       state = {
-        agentId: `claude:${session.sessionId}`,
+        ...emptyTranscript(`claude:${session.sessionId}`),
         session,
-        loaded: false,
-        seenMessages: new Set(),
-        tokens: emptyTokens(),
         ended: false,
+        subagents: new Map(),
       };
       this.sessions.set(file, state);
       this.render(state);
@@ -129,6 +154,7 @@ export class ClaudeAdapter {
         this.byTranscript.delete(state.transcript);
         this.transcriptWatcher?.unwatch(state.transcript);
       }
+      for (const child of state.subagents.values()) this.store.remove(child.agentId);
       this.store.remove(state.agentId);
     }, FINISHED_KEEP_MS).unref();
   }
@@ -164,20 +190,23 @@ export class ClaudeAdapter {
     const file = await this.findTranscript(state.session);
     if (!file || state.transcript) return;
     state.transcript = file;
-    state.tail = new LineTail(file, (line) => this.onTranscriptLine(state, line));
+    state.tail = new LineTail(file, (line) => this.onTranscriptLine(state, line, () => this.render(state)));
     this.byTranscript.set(file, state);
     this.transcriptWatcher?.add(file);
     // Read the history quietly, then announce the result once.
     await state.tail.read();
     state.loaded = true;
     this.render(state);
+    await this.refreshSubagents(state);
   }
 
-  private onTranscriptLine(state: SessionState, line: string): void {
+  private onTranscriptLine(state: TranscriptState, line: string, render: () => void): void {
     const parsed = parseTranscriptLine(line);
     if (!parsed) return;
     if (parsed.title) state.title = parsed.title;
     if (parsed.model) state.model = parsed.model;
+    state.startedAt ??= parsed.time;
+    for (const id of parsed.spawns ?? []) state.spawns.add(id);
     if (parsed.messageId && parsed.usage && !state.seenMessages.has(parsed.messageId)) {
       state.seenMessages.add(parsed.messageId);
       const u = parsed.usage;
@@ -193,7 +222,61 @@ export class ClaudeAdapter {
       state.lastAction = ev.summary;
       this.store.addEvent({ agentId: state.agentId, time, ...ev }, { silent: !state.loaded });
     }
-    if (state.loaded) this.render(state);
+    if (state.loaded) render();
+  }
+
+  /** Pick up new subagents, read what they wrote, and drop the ones that went quiet. */
+  private async refreshSubagents(session: SessionState): Promise<void> {
+    if (!session.transcript || session.scanningSubagents) return;
+    session.scanningSubagents = true;
+    try {
+      const dir = path.join(session.transcript.slice(0, -'.jsonl'.length), 'subagents');
+      let names: string[];
+      try {
+        names = await fsp.readdir(dir);
+      } catch {
+        return; // Most sessions never start one.
+      }
+      for (const file of names) {
+        if (!file.startsWith('agent-') || !file.endsWith('.jsonl')) continue;
+        const name = file.slice(0, -'.jsonl'.length);
+        const full = path.join(dir, file);
+        let mtime: number;
+        try {
+          mtime = (await fsp.stat(full)).mtimeMs;
+        } catch {
+          continue;
+        }
+        let child = session.subagents.get(name);
+        if (Date.now() - mtime > SUBAGENT_RECENT_MS) {
+          if (child) {
+            session.subagents.delete(name);
+            this.store.remove(child.agentId);
+          }
+          continue;
+        }
+        if (!child) {
+          const created: SubagentState = emptyTranscript(`${session.agentId}:${name}`);
+          created.tail = new LineTail(full, (line) =>
+            this.onTranscriptLine(created, line, () => this.renderSubagent(session, created)),
+          );
+          session.subagents.set(name, (child = created));
+        }
+        // The meta file changes once, when the subagent finishes.
+        if (!child.meta?.finished) {
+          try {
+            child.meta = parseSubagentMeta(await fsp.readFile(path.join(dir, `${name}.meta.json`), 'utf8')) ?? child.meta;
+          } catch {
+            // Not written yet.
+          }
+        }
+        await child.tail!.read();
+        child.loaded = true;
+        this.renderSubagent(session, child);
+      }
+    } finally {
+      session.scanningSubagents = false;
+    }
   }
 
   private renderAll(): void {
@@ -201,28 +284,57 @@ export class ClaudeAdapter {
       // Backstop for missed file events (Windows can delay them while the writer holds the file open).
       if (state.loaded) void state.tail?.read();
       this.render(state);
+      if (state.loaded) void this.refreshSubagents(state);
     }
+  }
+
+  private isAlive(state: SessionState): boolean {
+    return !state.ended && this.scanner.isAlive(state.session.pid);
   }
 
   private render(state: SessionState): void {
     const s = state.session;
-    const alive = !state.ended && this.scanner.isAlive(s.pid);
-    const agent: Agent = {
-      id: state.agentId,
-      source: 'claude',
-      status: claudeStatus({ alive, sessionStatus: s.status, lastEventAt: state.lastEventAt }),
+    this.store.upsert({
+      ...this.common(state, s.cwd),
+      status: claudeStatus({ alive: this.isAlive(state), sessionStatus: s.status, lastEventAt: state.lastEventAt }),
       pid: s.pid,
-      cwd: s.cwd,
-      project: s.cwd ? projectName(s.cwd) : undefined,
-      model: state.model,
       title: state.title ?? s.name,
       startedAt: s.startedAt ? new Date(s.startedAt).toISOString() : undefined,
+      entrypoint: s.entrypoint,
+    });
+  }
+
+  private renderSubagent(session: SessionState, child: SubagentState): void {
+    const meta = child.meta;
+    // A subagent started by another subagent hangs under that one.
+    const spawner =
+      meta?.toolUseId && [...session.subagents.values()].find((other) => other.spawns.has(meta.toolUseId!));
+    this.store.upsert({
+      ...this.common(child, session.session.cwd),
+      status: subagentStatus({
+        parentAlive: this.isAlive(session),
+        finished: meta?.finished,
+        lastEventAt: child.lastEventAt,
+      }),
+      parentId: spawner ? spawner.agentId : session.agentId,
+      role: meta?.agentType,
+      title: meta?.description,
+      startedAt: child.startedAt,
+    });
+  }
+
+  private common(state: TranscriptState, cwd: string | undefined): Omit<Agent, 'status'> {
+    return {
+      id: state.agentId,
+      source: 'claude',
+      cwd,
+      project: cwd ? projectName(cwd) : undefined,
+      repo: cwd ? repoRoot(cwd) : undefined,
+      model: state.model,
       lastEventAt: state.lastEventAt,
       lastAction: state.lastAction,
       tokens: { ...state.tokens },
       contextTokens: state.contextTokens,
-      entrypoint: s.entrypoint,
     };
-    this.store.upsert(agent);
   }
 }

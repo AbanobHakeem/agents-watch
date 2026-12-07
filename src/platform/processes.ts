@@ -39,6 +39,11 @@ export async function listProcesses(): Promise<ProcessInfo[]> {
   }));
 }
 
+/** Start time in milliseconds. The library reports local time as "YYYY-MM-DD HH:MM:SS". */
+export function startedMs(proc: Pick<ProcessInfo, 'started'>): number {
+  return Date.parse(proc.started.replace(' ', 'T'));
+}
+
 export interface ScannerEvents {
   scan: [Map<number, ProcessInfo>];
 }
@@ -51,6 +56,8 @@ export class ProcessScanner extends EventEmitter<ScannerEvents> {
   agents = new Map<number, ProcessInfo>();
   /** Every PID from the latest scan, so adapters can check liveness. */
   alive = new Set<number>();
+  /** Parent PID of every process, for walking the process tree. */
+  parents = new Map<number, number>();
   scanned = false;
 
   private intervalMs: number;
@@ -80,6 +87,7 @@ export class ProcessScanner extends EventEmitter<ScannerEvents> {
     try {
       const all = await listProcesses();
       this.alive = new Set(all.map((p) => p.pid));
+      this.parents = new Map(all.map((p) => [p.pid, p.parentPid]));
       this.agents = new Map(all.filter((p) => agentSourceOf(p)).map((p) => [p.pid, p]));
       this.scanned = true;
       this.emit('scan', this.agents);

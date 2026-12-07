@@ -5,9 +5,14 @@ One live view of every AI agent you are running: what each one is doing, how the
 - **Across vendors at once:** Claude Code, Codex, Antigravity and local models.
 - **Cross-platform:** Linux, Windows and macOS, with the phone as a remote control.
 
-**Status: phase 2 of the [build order](PLAN.md#build-order).** It lists Claude Code and Codex sessions in the browser: status, project, title, model, last action and context size, updated as they work. Click an agent to follow its activity live.
+**Status: phase 3 of the [build order](PLAN.md#build-order).** It shows Claude Code and Codex sessions in the browser as a tree, grouped by git repository, updated as they work. Click an agent to follow its activity live.
 
-Codex does not record which process owns a session, so a Codex session counts as alive while any Codex process is running. Codex sessions are listed for 24 hours after their last activity.
+How a parent is found:
+
+- **Recorded by the tool:** Claude Code subagents and Codex subagent threads.
+- **From the process tree:** an agent started from another agent's shell. Codex does not say which process owns a session, so it is linked only when one session was created as one process started; when that is unclear, no link is made.
+
+Codex sessions count as alive while any Codex process is running, and are listed for 24 hours after their last activity. Claude subagents are listed for 30 minutes after theirs.
 
 ## Run it
 
@@ -33,7 +38,7 @@ CI runs both on Linux, Windows and macOS.
 |---|---|
 | `src/platform/` | Everything that differs between operating systems: folder locations, the process list |
 | `src/adapters/` | One adapter per agent tool, translating its files into the common shape. Read-only |
-| `src/core/` | The common `Agent` and `Event` records and the in-memory store |
+| `src/core/` | The common `Agent` and `Event` records, the in-memory store and cross-tool parent links |
 | `src/server.ts` | The local HTTP service: API, live stream and the page |
 | `web/` | The page itself, plain HTML and JavaScript with no build step |
 

@@ -1,7 +1,8 @@
 // AgentWatch list view and activity feed. All agent text goes through textContent, never innerHTML:
 // transcripts can contain anything, including HTML.
 
-const STATUS_ORDER = { waiting: 0, running: 1, unknown: 2, idle: 3, finished: 4 };
+import { buildTree } from './tree.js';
+
 const STATUS_LABEL = {
   running: 'running',
   waiting: 'waiting for you',
@@ -24,6 +25,7 @@ const agents = new Map();
 let token;
 let selectedId;
 let feed = [];
+const collapsed = new Set();
 const tbody = document.querySelector('#agents tbody');
 const connEl = document.getElementById('connection');
 
@@ -61,37 +63,56 @@ function kTokens(n) {
   return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 }
 
-function render() {
-  const list = [...agents.values()].sort(
-    (a, b) =>
-      (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) ||
-      (b.lastEventAt ?? '').localeCompare(a.lastEventAt ?? ''),
+function agentRow({ agent: a, depth, children }, group) {
+  const tr = el('tr', a.id === selectedId ? `${a.status} selected` : a.status);
+  tr.title = a.cwd ?? '';
+  tr.dataset.id = a.id;
+  tr.tabIndex = 0;
+
+  const name = el('td', 'agent');
+  name.classList.add(`depth-${Math.min(depth, 5)}`);
+  const toggle = el(children ? 'button' : 'span', 'toggle', children ? (collapsed.has(a.id) ? '▸' : '▾') : '');
+  if (children) {
+    toggle.type = 'button';
+    toggle.setAttribute('aria-label', `${collapsed.has(a.id) ? 'Show' : 'Hide'} subagents`);
+    toggle.setAttribute('aria-expanded', String(!collapsed.has(a.id)));
+  }
+  const label = el('span', 'source', SOURCE_LABEL[a.source] ?? a.source);
+  const details = [
+    a.role,
+    a.model,
+    a.pid ? `pid ${a.pid}` : '',
+    // Say where a child works when that differs from the group it is shown in.
+    (a.repo ?? a.cwd ?? '') !== group.key ? a.project : '',
+  ];
+  label.append(el('span', 'sub', details.filter(Boolean).join(' · ')));
+  name.append(toggle, el('span', `dot ${a.status}`), label);
+
+  tr.append(
+    name,
+    el('td', '', a.title ?? (a.role ? `Subagent: ${a.role}` : '')),
+    el('td', 'status', STATUS_LABEL[a.status] ?? a.status),
+    el('td', 'action', a.lastAction ?? ''),
+    el('td', 'num', kTokens(a.contextTokens)),
+    el('td', 'num', ago(a.lastEventAt)),
   );
-  document.getElementById('empty').hidden = list.length > 0;
+  return tr;
+}
 
-  const rows = list.map((a) => {
-    const tr = el('tr', a.id === selectedId ? `${a.status} selected` : a.status);
-    tr.title = a.cwd ?? '';
-    tr.dataset.id = a.id;
-    tr.tabIndex = 0;
+function groupRow(group) {
+  const tr = el('tr', 'group');
+  const th = el('th', '', `${group.name}/`);
+  th.colSpan = 6;
+  th.title = group.key;
+  th.append(el('span', 'count', `${group.count} ${group.count === 1 ? 'agent' : 'agents'}`));
+  tr.append(th);
+  return tr;
+}
 
-    const status = el('td', 'status');
-    status.append(el('span', `dot ${a.status}`), STATUS_LABEL[a.status] ?? a.status);
-
-    const source = el('td', 'source', SOURCE_LABEL[a.source] ?? a.source);
-    source.append(el('span', 'sub', [a.model, a.pid ? `pid ${a.pid}` : ''].filter(Boolean).join(' · ')));
-
-    tr.append(
-      status,
-      source,
-      el('td', '', a.project ?? ''),
-      el('td', '', a.title ?? ''),
-      el('td', 'action', a.lastAction ?? ''),
-      el('td', 'num', kTokens(a.contextTokens)),
-      el('td', 'num', ago(a.lastEventAt)),
-    );
-    return tr;
-  });
+function render() {
+  const groups = buildTree([...agents.values()], collapsed);
+  document.getElementById('empty').hidden = groups.length > 0;
+  const rows = groups.flatMap((g) => [groupRow(g), ...g.rows.map((r) => agentRow(r, g))]);
   // Rows are rebuilt on every update, so put keyboard focus back where it was.
   const focused = document.activeElement?.dataset?.id;
   tbody.replaceChildren(...rows);
@@ -165,11 +186,19 @@ function select(id) {
 }
 
 tbody.addEventListener('click', (e) => {
-  const row = e.target.closest('tr');
-  if (row) select(row.dataset.id);
+  const row = e.target.closest('tr[data-id]');
+  if (!row) return;
+  if (e.target.closest('button.toggle')) {
+    const { id } = row.dataset;
+    if (!collapsed.delete(id)) collapsed.add(id);
+    render();
+    return;
+  }
+  select(row.dataset.id);
 });
 tbody.addEventListener('keydown', (e) => {
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.id) {
+  // A focused toggle button handles Enter and Space itself.
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-id]')) {
     e.preventDefault();
     select(e.target.dataset.id);
   }

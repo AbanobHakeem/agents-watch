@@ -1,5 +1,6 @@
 import { ClaudeAdapter } from './adapters/claude.ts';
 import { CodexAdapter } from './adapters/codex.ts';
+import { linkByProcessTree } from './core/hierarchy.ts';
 import { Store } from './core/store.ts';
 import { agentPaths } from './platform/paths.ts';
 import { ProcessScanner } from './platform/processes.ts';
@@ -11,6 +12,7 @@ const scanner = new ProcessScanner();
 const claude = new ClaudeAdapter(store, scanner, paths.claude);
 const codex = new CodexAdapter(store, scanner, paths.codex);
 
+scanner.on('scan', () => linkByProcessTree(store, scanner));
 scanner.start();
 claude.start();
 codex.start();

@@ -13,6 +13,8 @@ export interface StoreEvents {
 export class Store extends EventEmitter<StoreEvents> {
   private agents = new Map<string, Agent>();
   private events = new Map<string, AgentEvent[]>();
+  /** Parents inferred from outside the agent's own files, kept across adapter updates. */
+  private links = new Map<string, string>();
 
   get(id: string): Agent | undefined {
     return this.agents.get(id);
@@ -27,7 +29,10 @@ export class Store extends EventEmitter<StoreEvents> {
   }
 
   /** Create or update an agent. Only emits when something actually changed. */
-  upsert(agent: Agent): void {
+  upsert(incoming: Agent): void {
+    // A parent the tool recorded itself always wins over an inferred one.
+    const parentId = incoming.parentId ?? this.links.get(incoming.id);
+    const agent = parentId ? { ...incoming, parentId } : incoming;
     const before = this.agents.get(agent.id);
     if (before && JSON.stringify(before) === JSON.stringify(agent)) return;
     this.agents.set(agent.id, agent);
@@ -39,8 +44,16 @@ export class Store extends EventEmitter<StoreEvents> {
     if (current) this.upsert({ ...current, ...patch });
   }
 
+  link(childId: string, parentId: string): void {
+    const child = this.agents.get(childId);
+    if (!child || child.parentId || childId === parentId) return;
+    this.links.set(childId, parentId);
+    this.upsert(child);
+  }
+
   remove(id: string): void {
     if (!this.agents.delete(id)) return;
+    this.links.delete(id);
     this.events.delete(id);
     this.emit('removed', id);
   }

@@ -41,6 +41,25 @@ export interface ParsedLine {
   messageId?: string;
   usage?: TokenTotals;
   events: ParsedEvent[];
+  /** Ids of the calls on this line that started a subagent. */
+  spawns?: string[];
+}
+
+/** subagents/agent-<id>.meta.json, written next to each subagent transcript. */
+export interface ClaudeSubagentMeta {
+  agentType?: string;
+  description?: string;
+  toolUseId?: string;
+  finished?: boolean;
+}
+
+export function parseSubagentMeta(text: string): ClaudeSubagentMeta | undefined {
+  try {
+    const d = JSON.parse(text);
+    return d && typeof d === 'object' ? (d as ClaudeSubagentMeta) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** "Bash: npm test", "Edit User.php", "Grep invoice" and so on. */
@@ -130,6 +149,7 @@ export function parseTranscriptLine(line: string): ParsedLine | undefined {
       } else if (b.type === 'thinking') {
         out.events.push({ kind: 'thinking', summary: 'Thinking' });
       } else if (b.type === 'tool_use' && typeof b.name === 'string') {
+        if ((b.name === 'Agent' || b.name === 'Task') && typeof b.id === 'string') (out.spawns ??= []).push(b.id);
         out.events.push({
           kind: 'tool_call',
           summary: describeToolCall(b.name, (b.input ?? {}) as Record<string, unknown>),
@@ -162,4 +182,18 @@ export function claudeStatus(opts: {
     return Number.isFinite(last) && now - last > WAITING_WINDOW_MS ? 'idle' : 'waiting';
   }
   return 'unknown';
+}
+
+const STALLED_WINDOW_MS = 30 * 60_000;
+
+/** A subagent has no process of its own: it lives and dies with its session. */
+export function subagentStatus(opts: {
+  parentAlive: boolean;
+  finished?: boolean;
+  lastEventAt?: string;
+  now?: number;
+}): Status {
+  if (opts.finished || !opts.parentAlive) return 'finished';
+  const last = opts.lastEventAt ? Date.parse(opts.lastEventAt) : NaN;
+  return Number.isFinite(last) && (opts.now ?? Date.now()) - last > STALLED_WINDOW_MS ? 'idle' : 'running';
 }

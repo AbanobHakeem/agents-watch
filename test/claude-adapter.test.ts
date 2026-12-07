@@ -84,8 +84,36 @@ test('picks up a session, its transcript, and new lines as they are written', { 
     );
     await until(() => store.get(id)?.status === 'running');
 
+    // Subagents appear under the session; a nested one under the subagent that started it.
+    const subagents = path.join(projectDir, sessionId, 'subagents');
+    await fs.mkdir(subagents, { recursive: true });
+    const spawnCall = JSON.stringify({
+      type: 'assistant',
+      timestamp: new Date().toISOString(),
+      message: { id: 'sub_1', content: [{ type: 'tool_use', id: 'toolu_nested', name: 'Agent', input: {} }] },
+    });
+    await fs.writeFile(path.join(subagents, 'agent-a.jsonl'), spawnCall + '\n');
+    await fs.writeFile(
+      path.join(subagents, 'agent-a.meta.json'),
+      JSON.stringify({ agentType: 'Explore', description: 'Find rounding', toolUseId: 'toolu_top' }),
+    );
+    await fs.writeFile(path.join(subagents, 'agent-b.jsonl'), assistant('sub_2', 'Nested work'));
+    await fs.writeFile(
+      path.join(subagents, 'agent-b.meta.json'),
+      JSON.stringify({ agentType: 'web-fetch', toolUseId: 'toolu_nested', finished: true }),
+    );
+    // A subagent appears on the next process scan.
+    await scanner.scan();
+    await until(() => store.get(`${id}:agent-a`) && store.get(`${id}:agent-b`)?.parentId === `${id}:agent-a`);
+    assert.equal(store.get(`${id}:agent-a`)?.parentId, id);
+    assert.equal(store.get(`${id}:agent-a`)?.role, 'Explore');
+    assert.equal(store.get(`${id}:agent-a`)?.title, 'Find rounding');
+    assert.equal(store.get(`${id}:agent-a`)?.status, 'running');
+    assert.equal(store.get(`${id}:agent-b`)?.status, 'finished');
+
     await fs.rm(path.join(paths.sessions, `${process.pid}.json`));
     await until(() => store.get(id)?.status === 'finished');
+    await until(() => (scanner.emit('scan', scanner.agents), store.get(`${id}:agent-a`)?.status === 'finished'));
   } finally {
     await adapter.stop();
     await fs.rm(root, { recursive: true, force: true });

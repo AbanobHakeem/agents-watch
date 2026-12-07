@@ -19,6 +19,10 @@ export interface Agent {
   cwd?: string;
   /** Short project name, usually the last folder of cwd. */
   project?: string;
+  /** Root folder of the git repository cwd is in, used to group agents. */
+  repo?: string;
+  /** What kind of subagent this is, e.g. "Explore". */
+  role?: string;
   model?: string;
   title?: string;
   parentId?: string;

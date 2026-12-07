@@ -67,13 +67,26 @@ td {
   vertical-align: top;
 }
 
-tbody tr { cursor: pointer; }
-tbody tr:hover, tbody tr.selected { background: var(--row-hover); }
+tbody tr[data-id] { cursor: pointer; }
+tbody tr[data-id]:hover, tbody tr.selected { background: var(--row-hover); }
+
+tr.group th { padding-top: 18px; font-size: 13px; font-weight: 600; color: var(--fg); }
+.count { margin-left: 10px; font-weight: 400; color: var(--muted); }
+
+.agent { white-space: nowrap; }
+.toggle { display: inline-block; width: 20px; margin-right: 4px; padding: 0; border: 0; text-align: center; }
+.agent .source { display: inline-block; vertical-align: top; }
+/* Fixed steps instead of inline styles, which the Content-Security-Policy forbids. */
+.depth-1 { padding-left: 34px; }
+.depth-2 { padding-left: 58px; }
+.depth-3 { padding-left: 82px; }
+.depth-4 { padding-left: 106px; }
+.depth-5 { padding-left: 130px; }
 tr.finished td { color: var(--muted); }
 
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-.status { white-space: nowrap; }
+.status { white-space: nowrap; color: var(--muted); }
 .dot {
   display: inline-block;
   width: 9px;
@@ -102,7 +115,7 @@ tr.finished td { color: var(--muted); }
 
 
 /* The list narrows when the panel is open: the panel already shows the last actions. */
-.with-detail :is(th, td):is(:nth-child(5), :nth-child(6)) { display: none; }
+.with-detail :is(th, td):is(:nth-child(4), :nth-child(5)) { display: none; }
 
 #detail {
   position: sticky;
