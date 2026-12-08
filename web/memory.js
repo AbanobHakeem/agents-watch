@@ -1,5 +1,6 @@
 // The shared memory view: what the company knows, with your corrections. The form and the search
 // box are built once and kept, so updates arriving while you type do not wipe them.
+// Under it, the work log: what agents did, written up by a model you choose.
 // All text goes through textContent only. filterEntries has no DOM, so it can be tested.
 
 /** Entries containing every word typed in the search box. */
@@ -32,7 +33,8 @@ function button(label, className, onClick) {
 
 /**
  * `ui` gives: projects() -> folders of known agents, and, where changes are allowed,
- * add(text, project), edit(id, patch), remove(id) and exportAll(). Each returns a promise.
+ * add(text, project), edit(id, patch), remove(id), exportAll(), setDigests(by), models(), removeLog(id)
+ * and clearLog(). Each returns a promise.
  */
 export function createMemoryView(container, ui) {
   let entries = [];
@@ -91,6 +93,63 @@ export function createMemoryView(container, ui) {
   }
   container.append(error, search, list);
 
+  // The work log.
+  const logHead = el('div', 'threads-head');
+  logHead.append(el('h2', 'group-head', 'Work log'));
+  const logList = el('div', 'memory-list');
+  const logProblem = el('p', 'error');
+  let chooser;
+  let clear;
+  container.append(logHead);
+  if (ui.setDigests) {
+    chooser = el('select', 'log-by');
+    chooser.setAttribute('aria-label', 'Who writes the work log');
+    chooser.append(new Option('Off', ''), new Option('Written by Claude Haiku', 'claude'));
+    // Local models are asked for as the list opens, so it shows what is installed then.
+    const fill = async () => {
+      const models = await ui.models();
+      const chosen = chooser.value;
+      const names = new Set([...chooser.options].map((o) => o.value));
+      for (const m of models) if (!names.has(`ollama:${m}`)) chooser.append(new Option(`Written by ${m} on this computer`, `ollama:${m}`));
+      chooser.value = chosen;
+    };
+    chooser.addEventListener('focus', () => void fill());
+    chooser.addEventListener('pointerdown', () => void fill());
+    chooser.addEventListener('change', () => void tried(() => ui.setDigests(chooser.value)));
+    clear = button('Clear', 'pill quiet-danger', () => {
+      if (clear.dataset.armed) return void tried(ui.clearLog);
+      clear.dataset.armed = '1';
+      clear.textContent = 'Sure?';
+      setTimeout(() => {
+        delete clear.dataset.armed;
+        clear.textContent = 'Clear';
+      }, 3000);
+    });
+    logHead.append(chooser, clear);
+  }
+  container.append(
+    el('p', 'sub org-hint', 'A few lines on what each agent did, after its turns, so colleagues can find it. It is off until you choose who writes it: what the agent did is sent to that model. Claude Haiku uses your Claude account.'),
+    logProblem,
+    logList,
+  );
+
+  function updateLog({ by, problem, entries: done }) {
+    if (chooser) {
+      if (![...chooser.options].some((o) => o.value === by)) chooser.append(new Option(`Written by ${by.replace(/^ollama:/, '')} on this computer`, by));
+      chooser.value = by;
+      clear.hidden = !done.length;
+    }
+    logProblem.textContent = problem ? `The last entry could not be written: ${problem}` : '';
+    const rows = done.map((e) => {
+      const item = el('article', 'thread');
+      const where = e.project ? `Project: ${folderName(e.project)}` : '';
+      item.append(el('p', 'message-text', e.text), el('span', 'sub', [e.who, where, new Date(e.at).toLocaleString()].filter(Boolean).join(' · ')));
+      if (ui.removeLog) item.append(button('Forget', 'pill quiet-danger', () => void tried(() => ui.removeLog(e.id))));
+      return item;
+    });
+    logList.replaceChildren(...(rows.length ? rows : [el('p', 'sub org-hint', by ? 'Nothing yet: it is written as agents finish their turns.' : 'Off.')]));
+  }
+
   function card(e) {
     const item = el('article', 'thread');
     if (editing === e.id) {
@@ -147,6 +206,7 @@ export function createMemoryView(container, ui) {
   draw();
 
   return {
+    updateLog,
     update(next) {
       entries = next;
       // Redrawing would throw away what is being typed in an open edit.

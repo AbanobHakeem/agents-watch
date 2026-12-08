@@ -67,6 +67,9 @@ export function roleNotes(role: Role, me: Agent, memory: Memory, company: Compan
   const left = before.length ? memory.byAuthors(before, 5) : [];
   if (left.length) parts.push(`Left by those who held ${role.title} before you:\n${left.map((e) => noteLine(e)).join('\n')}`);
 
+  const did = memory.logBy(before, 3);
+  if (did.length) parts.push(`What they were doing, from the work log:\n${did.map((e) => `- ${short(e.text)} (${e.at.slice(0, 10)})`).join('\n')}`);
+
   const shown = new Set(left.map((e) => e.id));
   const known = memory.essentials(projectOf(me)).filter((e) => !shown.has(e.id));
   if (known.length) parts.push(`${MEMORY_LABEL}:\n${known.map((e) => noteLine(e)).join('\n')}`);

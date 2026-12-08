@@ -12,7 +12,7 @@ The one thing every tool has in common is **MCP**. Claude Code, Codex and Antigr
 
 Sending a request is the same for every vendor: the agent calls a tool. **Getting a message to an agent is the hard part, and it differs per vendor.** Most of this plan is about that part.
 
-**Status:** steps C1 to C7 are built: the chart, messages between agents with their guardrails, shared memory (without work-log digests, which are C8), delivery to Claude and Codex sessions started anywhere, hiring, bringing back the holder of a role, **Ask…** on the page, the meeting room in the office, agents AgentWatch runs on Ollama (tried against a stand-in model; a real one is not yet checked), and the Antigravity IDE (built to its bundled documentation and tried against a stand-in; not yet inside the IDE). The rest is not.
+**Status:** steps C1 to C8 are built: the chart, messages between agents with their guardrails, shared memory (without work-log digests, which are C8), delivery to Claude and Codex sessions started anywhere, hiring, bringing back the holder of a role, **Ask…** on the page, the meeting room in the office, agents AgentWatch runs on Ollama (tried against a stand-in model; a real one is not yet checked), the Antigravity IDE (built to its bundled documentation and tried against a stand-in; not yet inside the IDE), the work log, and hiring by managers you allow.
 
 ## What it looks like
 
@@ -147,7 +147,7 @@ The existing local-model proxy stays for other harnesses that talk to Ollama.
 - **Pause the company**: one switch that holds all delivery between agents, while you can still talk to each agent directly.
 - **Everything is visible.** Every message between agents shows on the page and on the phone, and you can step into any thread.
 - **Cross-project actions.** An agent in one project can ask about another, but never gets tools that act in another project's folder.
-- **Hiring.** At first only you can start agents. Letting a manager hire is a later, opt-in step.
+- **Hiring.** Only you can start agents, unless you let the agent in a role hire. Then it can start a few, in its own folder, into roles that report to it, and they cannot hire.
 
 ## The page
 

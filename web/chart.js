@@ -76,7 +76,7 @@ export function nodeLabel(node, nameOf) {
  * Draw the chart into `container`.
  * `ui` gives: avatar(source), stateOf(agent), nameOf(agent), sourceLabel(source), selectedId,
  * onSelect(agentId), onMove(nodeKey, managerKey | null), onDeleteRole(roleId), and where agents can
- * be started, onHire(roleTitle?), onResume(agentId), onAutoResume(roleId, on).
+ * be started, onHire(roleTitle?), onResume(agentId), onAutoResume(roleId, on), onMayHire(roleId, on).
  */
 export function renderChart(container, forest, ui) {
   const el = (tag, className, text) => {
@@ -172,6 +172,14 @@ export function renderChart(container, forest, ui) {
     }
     if (n.role?.charter) c.title = n.role.charter;
     c.append(text);
+    // Starting agents costs money, so it is off until you switch it on for the agent in a role.
+    if (n.role && n.agent && ui.onMayHire) {
+      const on = !!n.role.mayHire;
+      const hiring = button(on ? 'May hire ✓' : 'Let it hire', () => ui.onMayHire(n.role.id, !on));
+      hiring.setAttribute('aria-pressed', String(on));
+      hiring.title = 'Let this agent start agents that report to it, in its own folder, without asking you. They cost what any agent costs.';
+      c.append(hiring);
+    }
 
     if (n.agent) {
       c.tabIndex = 0;

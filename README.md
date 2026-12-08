@@ -115,7 +115,17 @@ The **Chart** view shows the result, live. You can also drag one agent onto anot
 - A vacant role offers **Bring back**, which reopens the conversation of the agent that held it.
 - **Wake on message** does that by itself when a colleague writes to the empty role. It is off until you switch it on for a role, since it starts an agent, and spends money, without you.
 
-Only you can hire or switch waking on. Agents cannot start other agents.
+Only you can switch waking on. Agents cannot start other agents unless you let them:
+
+### Letting a manager hire
+
+Press **Let it hire** on a filled role in the Chart view. That agent can then be told "hire a tester", or decide to, and AgentWatch starts a Claude Code, Codex or local-model agent in a new role that reports to it.
+
+- It is off for every role, and goes off again when someone else takes the role.
+- **It starts agents, and spends money, without asking you.** The new agent still asks you for its own permissions, as any agent does.
+- The new agent starts in the manager's own folder, and cannot hire.
+- One manager's hires can have 3 agents running at once, and there are at most 6 hires an hour. A hire asked for while acting on a colleague's message waits for your approval.
+- The role's description, written by the manager, says that it was.
 
 ### Messages between agents
 
@@ -161,6 +171,15 @@ Memory reaches agents without you asking:
 - **With a colleague's message**, the entries that bear on it come along.
 - **When an agent takes a role**, it gets what the role's earlier holders recorded and the role's recent messages.
 - **Any time**, an agent can search it, past messages included.
+
+#### The work log
+
+In the **Memory** view you can have a model write a few lines about what each agent did, after its turns, so colleagues can find it with `recall`. It is **off** until you choose who writes it:
+
+- **Claude Haiku** runs `claude -p` on your account, with no tools, hooks or saved session.
+- **An Ollama model** keeps it on your computer.
+
+Either way, the short lines AgentWatch shows for that turn (your request, the agent's steps and replies) are sent to the model. At most one entry per agent every three minutes, and 30 an hour. Lines that look like they hold a key are left out, but that check is not complete. You can remove entries or clear the log.
 
 An entry is for the whole company or for one project. Search covers every project, so what one agent records can be read by any other, **including one from another provider**: a note recorded by a Claude agent may be sent to OpenAI as part of a Codex agent's context. Do not record what one of them should not see. Entries that look like passwords or keys are refused, but that check is not complete. The memory is one file only you can read, `~/.agentwatch/company.db`.
 

@@ -23,6 +23,8 @@ export interface Role {
   holder?: string;
   /** Reopen the last holder's session when a message arrives for the empty role. Only you set it. */
   autoResume?: boolean;
+  /** Its holder may start agents that report to it. Only you set it, and it goes with the holder. */
+  mayHire?: boolean;
   history: Array<{ agent: string; from: string; to?: string }>;
 }
 
@@ -206,6 +208,30 @@ export class Company extends EventEmitter<{ change: [] }> {
     return true;
   }
 
+  /** Only for the agent in the role now: whoever takes it next must be allowed again. */
+  setMayHire(id: string, on: boolean): boolean {
+    const role = this.roles.get(id);
+    if (!role?.holder) return false;
+    if (!!role.mayHire === on) return true;
+    if (on) role.mayHire = true;
+    else delete role.mayHire;
+    this.changed();
+    return true;
+  }
+
+  /** A new role with nobody in it yet. */
+  createRole(title: string, charter?: string): Role {
+    const clean = cleanTitle(title);
+    if (!clean) throw new ChartError('a role needs a title');
+    if (this.roleByTitle(clean)) throw new ChartError('there is already a role of that name');
+    const role: Role = { id: this.newRoleId(clean), title: clean, history: [] };
+    const description = charter?.trim().slice(0, MAX_CHARTER);
+    if (description) role.charter = description;
+    this.roles.set(role.id, role);
+    this.changed();
+    return role;
+  }
+
   /** Take a role out of the chart. Whoever reported to it reports to nobody. */
   deleteRole(id: string): boolean {
     const role = this.roles.get(id);
@@ -222,6 +248,7 @@ export class Company extends EventEmitter<{ change: [] }> {
     const last = role.history.at(-1);
     if (last && !last.to) last.to = new Date().toISOString();
     role.holder = undefined; // who held it last stays in the history
+    delete role.mayHire;
   }
 
   private newRoleId(title: string): string {
@@ -265,6 +292,7 @@ export class Company extends EventEmitter<{ change: [] }> {
         ...(typeof r.charter === 'string' && { charter: r.charter.slice(0, MAX_CHARTER) }),
         ...(typeof r.holder === 'string' && { holder: r.holder }),
         ...(r.autoResume === true && { autoResume: true }),
+        ...(r.mayHire === true && { mayHire: true }),
         history: Array.isArray(r.history) ? r.history.filter((h) => h && typeof h.agent === 'string').slice(-MAX_HISTORY) : [],
       });
     }

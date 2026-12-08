@@ -10,6 +10,10 @@ import { Bus } from './core/bus.ts';
 import { localBrief, notesFor } from './core/briefing.ts';
 import { companyCall } from './core/company-service.ts';
 import { LocalAgents } from './core/runner.ts';
+import { Digests } from './core/digests.ts';
+import { Hiring } from './core/hiring.ts';
+import { HIRE_PROMPT } from './core/notices.ts';
+import { summarizer } from './platform/summarize.ts';
 import { Memory } from './core/memory.ts';
 import { Devices } from './core/devices.ts';
 import { linkByProcessTree } from './core/hierarchy.ts';
@@ -36,12 +40,14 @@ import { PushNotifier, pushRelay } from './platform/push.ts';
 const store = new Store();
 const paths = agentPaths();
 const scanner = new ProcessScanner();
-const claude = new ClaudeAdapter(store, scanner, paths.claude);
+const dataDir = path.dirname(serviceFilePath());
+/** Where the work log's own Claude runs, so it is not listed as an agent. */
+const digestDir = path.join(dataDir, 'digest');
+const claude = new ClaudeAdapter(store, scanner, paths.claude, [digestDir]);
 const codex = new CodexAdapter(store, scanner, paths.codex);
 const antigravity = new AntigravityAdapter(store, scanner, paths.antigravity);
 
 const approvals = new Approvals();
-const dataDir = path.dirname(serviceFilePath());
 // Made before the adapters start, so it sees every agent.
 const tasks = new Tasks(store, path.join(dataDir, 'tasks.json'));
 const remembered = new Remembered(store, path.join(dataDir, 'agents.json'));
@@ -106,7 +112,7 @@ const runner = new LocalAgents({
   file: path.join(dataDir, 'local-agents.json'),
   forbidden: [dataDir],
   context: Number(process.env.AW_OLLAMA_CTX) || undefined,
-  call: (name, args, agentId, gone) => companyCall(name, args, agentId, { store, company, bus, memory, approvals }, gone),
+  call: (name, args, agentId, gone) => companyCall(name, args, agentId, { store, company, bus, memory, approvals, hiring }, gone),
   brief: (agentId) => localBrief(agentId, store, company, memory),
   answer: (agentId, thread, text) => {
     try {
@@ -116,6 +122,34 @@ const runner = new LocalAgents({
     }
   },
 });
+/** Starts what a manager hires: the same ways you would. */
+const hiring = new Hiring({
+  company,
+  store,
+  bus,
+  approvals,
+  start: async (kind, cwd, title, model) => {
+    if (kind === 'local') {
+      const models = await runner.models();
+      const chosen = model ?? models[0];
+      if (!chosen || !models.includes(chosen)) throw new Error('no such local model is installed');
+      const id = runner.start(chosen, cwd);
+      company.takeRole(id, title, undefined, { takeOver: true });
+      return { running: () => runner.has(id) };
+    }
+    const terminal = terminals.start({ command: kind, args: [HIRE_PROMPT], cwd, position: { title }, cols: 100, rows: 30 });
+    return { running: () => !terminal.exited };
+  },
+});
+const digests =
+  memory &&
+  new Digests({
+    store,
+    memory,
+    file: path.join(dataDir, 'digests.json'),
+    summarize: summarizer(modelUrl, digestDir),
+    who: (agent) => `${company.roleOf(agent.id)?.title ?? agent.name ?? agent.title?.slice(0, 40) ?? 'An agent'}, ${agent.source}`,
+  });
 bus.start();
 
 scanner.on('scan', () => {
@@ -171,7 +205,7 @@ if (push) {
   approvals.on('change', () => push.changed());
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus, memory, staysOpen, local: runner });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus, memory, staysOpen, local: runner, hiring, digests });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
@@ -229,6 +263,7 @@ const shutdown = async () => {
   scanner.stop();
   bus.stop();
   runner.stopAll();
+  digests?.stop();
   terminals.stopAll(); // they live in this process and cannot outlast it
   removeServiceFile();
   tasks.flush();

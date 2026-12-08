@@ -12,6 +12,13 @@ export const MAIL_NOTICE =
 export const ERRAND_PREFACE =
   'AgentWatch, which your user set up to manage their agents, is passing on a request your user just typed on its page. ';
 
+/**
+ * The first thing a hired agent is told. It is fixed text, so nothing an agent wrote (a role's title
+ * or description) is ever put on a command line: the agent reads those with its tools.
+ */
+export const HIRE_PROMPT =
+  'You have just been hired into a role in my AgentWatch company of agents. Call the agentwatch whoami tool to see the role and what it knows, then tell me briefly and wait for work.';
+
 const QUESTION = 'The question: ';
 
 /** `who` is an id the ask tool accepts, never a name an agent chose for itself. */

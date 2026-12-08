@@ -101,6 +101,22 @@ export const COMPANY_TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'hire',
+    description:
+      'Start a new agent in a role that reports to you, in your project folder. Works only if your user allowed your role to hire. It costs money, so hire only when the work needs it, then send it work with tell or ask.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        role: { type: 'string', description: 'The role to fill, e.g. "Tester".' },
+        with: { type: 'string', enum: ['claude', 'codex', 'local'], description: 'claude: Claude Code. codex: Codex. local: a model on this computer, for light work.' },
+        charter: { type: 'string', description: 'What the role is for and how to work in it.' },
+        model: { type: 'string', description: 'For local only: which installed model. Leave out for the first.' },
+      },
+      required: ['role', 'with'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'remember',
     description:
       'Record a fact or decision in the shared memory, so other agents know it later: "Invoices are billed in EGP and USD only". One short entry that makes sense on its own. Not for passwords, keys or running commentary.',

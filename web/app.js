@@ -360,6 +360,13 @@ const memoryView = createMemoryView(memoryEl, {
     add: (text, project) => post('/api/memory/add', { text, project }),
     edit: (id, patch) => post(`/api/memory/${id}/edit`, patch),
     remove: (id) => post(`/api/memory/${id}/delete`, {}),
+    setDigests: (by) => post('/api/memory/digests', { by }),
+    models: async () => {
+      const res = await fetch('/api/local', { headers: { Authorization: `Bearer ${token}` } });
+      return res.ok ? ((await res.json()).models ?? []) : [];
+    },
+    removeLog: (id) => post(`/api/memory/log/${id}/delete`, {}),
+    clearLog: () => post('/api/memory/log/clear', {}),
     exportAll: async () => {
       const res = await fetch('/api/memory/export', { headers: { Authorization: `Bearer ${token}` } });
       if (!res.ok) throw new Error('Could not export');
@@ -389,6 +396,7 @@ function drawChart(shown) {
       onHire: (title) => openNewAgent(title ?? '', true),
       onResume: (id) => void changeChart(`/api/agents/${encodeURIComponent(id)}/continue`, {}),
       onAutoResume: (id, on) => void changeChart(`/api/company/roles/${encodeURIComponent(id)}/resume`, { on }),
+      onMayHire: (id, on) => void changeChart(`/api/company/roles/${encodeURIComponent(id)}/hiring`, { on }),
     }),
   });
   renderThreads(chartEl, conversations, {
@@ -1584,6 +1592,7 @@ function connect() {
     line.textContent = `Local models loaded: ${models.join(', ')}`;
   });
   source.addEventListener('memory', (e) => memoryView.update(JSON.parse(e.data)));
+  source.addEventListener('worklog', (e) => memoryView.updateLog(JSON.parse(e.data)));
   source.addEventListener('threads', (e) => {
     conversations = JSON.parse(e.data);
     render();

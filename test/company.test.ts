@@ -286,7 +286,7 @@ test('aw mcp: handshake, tool list, and calls that reach the service as this age
     mcp.notify('notifications/initialized');
 
     const { result } = await mcp.request('tools/list');
-    assert.deepEqual(result.tools.map((t: any) => t.name), ['whoami', 'colleagues', 'take_role', 'leave_role', 'report_to', 'hand_over', 'ask', 'tell', 'reply', 'inbox', 'remember', 'recall']);
+    assert.deepEqual(result.tools.map((t: any) => t.name), ['whoami', 'colleagues', 'take_role', 'leave_role', 'report_to', 'hand_over', 'ask', 'tell', 'reply', 'inbox', 'hire', 'remember', 'recall']);
 
     const took = await mcp.request('tools/call', { name: 'take_role', arguments: { title: 'Manager' } });
     assert.equal(took.result.isError, undefined);

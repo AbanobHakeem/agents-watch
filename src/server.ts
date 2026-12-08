@@ -29,6 +29,10 @@ import type { Devices } from './core/devices.ts';
 import { isSubagent } from './core/company-calls.ts';
 import { type LocalAgents, RunnerError } from './core/runner.ts';
 import { handleHook } from './core/hook-handler.ts';
+import type { Digests } from './core/digests.ts';
+import type { Hiring } from './core/hiring.ts';
+import { HIRE_PROMPT } from './core/notices.ts';
+export { HIRE_PROMPT };
 import { STAGES, type Stage } from './core/roles.ts';
 import type { Tasks } from './core/tasks.ts';
 import { DEFAULT_RULES, type Rule } from './core/rules.ts';
@@ -51,12 +55,6 @@ const IDENTIFY_EVERY_MS = 250;
 /** Agents the page offers under "New agent". */
 const PRESETS = ['claude', 'codex'];
 const MAX_QUESTION = 2000;
-/**
- * The first thing a hired agent is told. It is fixed text, so nothing an agent wrote (a role's title
- * or description) is ever put on a command line: the agent reads those with its tools.
- */
-export const HIRE_PROMPT =
-  'You have just been hired into a role in my AgentWatch company of agents. Call the agentwatch whoami tool to see the role and what it knows, then tell me briefly and wait for work.';
 const MAX_BODY = 64 * 1024;
 const MAX_PLAN = 100_000;
 const MAX_HOOK_BODY = 1024 * 1024;
@@ -134,6 +132,10 @@ export interface ServerOptions {
   memory?: Memory;
   /** Agents run here on local models. */
   local?: LocalAgents;
+  /** Managers starting agents, where you allowed it. */
+  hiring?: Hiring;
+  /** The work log. */
+  digests?: Digests;
   /** Which agent a call to the company tools came from. */
   identify?: (pid: number, thread?: string, call?: { name: string; args: unknown }) => string | undefined | Promise<string | undefined>;
   /** Does this Claude process stay open between turns, so that it can be woken? */
@@ -466,7 +468,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
 
     if (pathname.startsWith('/api/company/')) return company(res, pathname, body, admin);
-    if (pathname.startsWith('/api/memory/')) return remember(res, pathname, body, admin);
+    if (pathname.startsWith('/api/memory/')) return await remember(res, pathname, body, admin);
 
     const answered = pathname.match(/^\/api\/approvals\/([0-9a-f]+)$/);
     if (answered) {
@@ -712,7 +714,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       const gone = new AbortController();
       res.on('close', () => gone.abort());
-      const answer = await companyCall(name, args, caller, { store, company: chart, bus: opts.bus, memory: opts.memory, approvals }, gone.signal);
+      const context = { store, company: chart, bus: opts.bus, memory: opts.memory, approvals, hiring: opts.hiring };
+      const answer = await companyCall(name, args, caller, context, gone.signal);
       if (res.destroyed) return;
       return send(res, 200, answer);
     }
@@ -747,6 +750,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         if (!chart.setAutoResume(decodeURIComponent(waking[1]!), body.on)) return send(res, 404, { error: 'no such role' });
         return send(res, 200, {});
       }
+      const hiring = pathname.match(/^\/api\/company\/roles\/([^/]+)\/hiring$/);
+      if (hiring) {
+        if (typeof body.on !== 'boolean') return send(res, 400, { error: 'on must be true or false' });
+        if (!chart.setMayHire(decodeURIComponent(hiring[1]!), body.on)) return send(res, 409, { error: 'nobody holds that role' });
+        return send(res, 200, {});
+      }
       const deleting = pathname.match(/^\/api\/company\/roles\/([^/]+)\/delete$/);
       if (deleting) {
         if (!chart.deleteRole(decodeURIComponent(deleting[1]!))) return send(res, 404, { error: 'no such role' });
@@ -760,11 +769,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   /** Your own changes to shared memory. Agents write it through their tools, never here. */
-  function remember(res: http.ServerResponse, pathname: string, body: Record<string, unknown>, admin: boolean) {
+  async function remember(res: http.ServerResponse, pathname: string, body: Record<string, unknown>, admin: boolean) {
     const memory = opts.memory;
     if (!memory) return send(res, 404, { error: 'not found' });
     if (admin) return send(res, 403, { error: 'change memory from the AgentWatch page' });
     try {
+      // Who writes the work log, if anyone. It sends what agents did to that model.
+      if (pathname === '/api/memory/digests') {
+        const by = body.by;
+        if (!opts.digests) return send(res, 404, { error: 'not found' });
+        const models = typeof by === 'string' && by.startsWith('ollama:') ? await opts.local?.models().catch(() => []) : [];
+        if (by !== '' && by !== 'claude' && !models?.some((m) => by === `ollama:${m}`)) return send(res, 400, { error: 'not a model that can be used' });
+        opts.digests.setBy(by as string);
+        return send(res, 200, {});
+      }
+      if (pathname === '/api/memory/log/clear') {
+        memory.clearLog();
+        return send(res, 200, {});
+      }
+      const logged = pathname.match(/^\/api\/memory\/log\/(w[0-9a-f]+)\/delete$/);
+      if (logged) return memory.removeLog(logged[1]!) ? send(res, 200, {}) : send(res, 404, { error: 'no such entry' });
       if (pathname === '/api/memory/add') {
         const { text, project } = body;
         if (typeof text !== 'string') return send(res, 400, { error: 'text is required' });
@@ -860,6 +884,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       onMemory();
       opts.memory.on('change', onMemory);
     }
+    const onLog = () => write('worklog', { by: opts.digests?.by ?? '', problem: opts.digests?.problem, entries: opts.memory!.workLog() });
+    let offDigests: (() => void) | undefined;
+    if (opts.memory) {
+      onLog();
+      opts.memory.on('change', onLog);
+      offDigests = opts.digests?.onChange(onLog);
+    }
     const onCompany = () => write('company', opts.company!.snapshot());
     if (opts.company) {
       onCompany();
@@ -892,6 +923,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       opts.company?.off('change', onCompany);
       opts.bus?.off('change', onThreads);
       opts.memory?.off('change', onMemory);
+      opts.memory?.off('change', onLog);
+      offDigests?.();
       opts.tasks?.off('change', onTasks);
       approvals.off('change', onApprovals);
       // With no page open, hand Claude's questions back to Claude.

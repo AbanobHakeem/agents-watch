@@ -11,6 +11,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 export const MAX_MEMORY_TEXT = 1000;
 const MAX_ENTRIES = 5000;
+const MAX_LOG = 2000;
 const MAX_TAGS = 8;
 /** Words in a search; the rest of a long question adds little. */
 const MAX_TERMS = 24;
@@ -33,6 +34,16 @@ export interface Entry {
   updated: string;
   /** Kept at the top, and given to agents as they start. */
   pinned: boolean;
+}
+
+/** What an agent did, written up automatically. Kept apart from what was recorded on purpose. */
+export interface LogEntry {
+  id: string;
+  agent: string;
+  who: string;
+  project?: string;
+  text: string;
+  at: string;
 }
 
 export class MemoryError extends Error {}
@@ -79,6 +90,10 @@ export class Memory extends EventEmitter<{ change: [] }> {
         pinned INTEGER NOT NULL DEFAULT 0
       );
       CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED, text, tags, tokenize = 'unicode61 remove_diacritics 2');
+      CREATE TABLE IF NOT EXISTS worklog (
+        id TEXT PRIMARY KEY, agent TEXT NOT NULL, who TEXT NOT NULL, project TEXT, text TEXT NOT NULL, at TEXT NOT NULL
+      );
+      CREATE VIRTUAL TABLE IF NOT EXISTS logsearch USING fts5(id UNINDEXED, text, tokenize = 'unicode61 remove_diacritics 2');
     `);
   }
 
@@ -213,6 +228,72 @@ export class Memory extends EventEmitter<{ change: [] }> {
     );
   }
 
+  private logRows(sql: string, ...values: Array<string | number>): LogEntry[] {
+    return (this.db.prepare(sql).all(...values) as Array<Record<string, unknown>>).map((r) => ({
+      id: r.id as string,
+      agent: r.agent as string,
+      who: r.who as string,
+      ...(r.project ? { project: r.project as string } : {}),
+      text: r.text as string,
+      at: r.at as string,
+    }));
+  }
+
+  /** Add to the work log. Lines that look like they hold a password or key are left out. */
+  log(entry: { agent: string; who: string; project?: string; text: string }): void {
+    const text = clean(entry.text)
+      .split('\n')
+      .filter((line) => !SECRET.test(line))
+      .join('\n')
+      .slice(0, MAX_MEMORY_TEXT);
+    if (!text) return;
+    const id = `w${randomBytes(5).toString('hex')}`;
+    this.db
+      .prepare('INSERT INTO worklog (id, agent, who, project, text, at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, entry.agent, entry.who.slice(0, 80), entry.project ?? null, text, new Date(this.now()).toISOString());
+    this.db.prepare('INSERT INTO logsearch (id, text) VALUES (?, ?)').run(id, text);
+    for (const old of this.logRows('SELECT * FROM worklog ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?', MAX_LOG)) this.dropLog(old.id);
+    this.emit('change');
+  }
+
+  /** Newest first. */
+  workLog(limit = 100): LogEntry[] {
+    return this.logRows('SELECT * FROM worklog ORDER BY at DESC, rowid DESC LIMIT ?', limit);
+  }
+
+  logBy(agents: string[], limit: number): LogEntry[] {
+    if (!agents.length) return [];
+    const marks = agents.map(() => '?').join(', ');
+    return this.logRows(`SELECT * FROM worklog WHERE agent IN (${marks}) ORDER BY at DESC, rowid DESC LIMIT ?`, ...agents, limit);
+  }
+
+  searchLog(question: string, { project, limit = 5 }: { project?: string; limit?: number } = {}): LogEntry[] {
+    const query = searchQuery(question);
+    if (!query) return [];
+    const only = project === undefined ? '' : ' AND w.project = ?';
+    return this.logRows(
+      `SELECT w.* FROM logsearch JOIN worklog w ON w.id = logsearch.id WHERE logsearch MATCH ?${only} ORDER BY bm25(logsearch), w.at DESC LIMIT ?`,
+      ...[query, ...(project === undefined ? [] : [project]), limit],
+    );
+  }
+
+  private dropLog(id: string): boolean {
+    const gone = this.db.prepare('DELETE FROM worklog WHERE id = ?').run(id).changes > 0;
+    this.db.prepare('DELETE FROM logsearch WHERE id = ?').run(id);
+    return gone;
+  }
+
+  removeLog(id: string): boolean {
+    const gone = this.dropLog(id);
+    if (gone) this.emit('change');
+    return gone;
+  }
+
+  clearLog(): void {
+    this.db.exec('DELETE FROM worklog; DELETE FROM logsearch;');
+    this.emit('change');
+  }
+
   /** The whole memory as Markdown, to read or keep elsewhere. */
   toMarkdown(): string {
     const entries = this.list(MAX_ENTRIES);
@@ -227,6 +308,8 @@ export class Memory extends EventEmitter<{ change: [] }> {
         const lines = list.map((e) => `- ${e.text.replace(/\n/g, '\n  ')} _(${e.author}, ${e.updated.slice(0, 10)}${e.pinned ? ', pinned' : ''})_`);
         return `## ${heading}\n\n${lines.join('\n')}`;
       });
+    const log = this.workLog(MAX_LOG).map((e) => `- ${e.at.slice(0, 10)}, ${e.who}: ${e.text.replace(/\n/g, '\n  ')}`);
+    if (log.length) body.push(`## Work log\n\n${log.join('\n')}`);
     return `# AgentWatch shared memory\n\n${body.join('\n\n') || 'Nothing yet.'}\n`;
   }
 

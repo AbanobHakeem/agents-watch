@@ -88,7 +88,11 @@ export class ClaudeAdapter {
   private timer?: NodeJS.Timeout;
   private onScan = () => this.renderAll();
 
-  constructor(store: Store, scanner: ProcessScanner, paths: AgentPaths['claude']) {
+  /** Folders where AgentWatch runs Claude itself, for the work log: not agents of yours. */
+  private ours: Set<string>;
+
+  constructor(store: Store, scanner: ProcessScanner, paths: AgentPaths['claude'], ours: string[] = []) {
+    this.ours = new Set(ours.map((folder) => path.resolve(folder)));
     this.store = store;
     this.scanner = scanner;
     this.paths = paths;
@@ -136,7 +140,7 @@ export class ClaudeAdapter {
       return;
     }
     const session = parseSessionFile(text);
-    if (!session) return;
+    if (!session || (session.cwd && this.ours.has(path.resolve(session.cwd)))) return;
 
     let state = this.sessions.get(file);
     if (!state || state.session.sessionId !== session.sessionId) {
