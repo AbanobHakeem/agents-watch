@@ -12,7 +12,7 @@ The one thing every tool has in common is **MCP**. Claude Code, Codex and Antigr
 
 Sending a request is the same for every vendor: the agent calls a tool. **Getting a message to an agent is the hard part, and it differs per vendor.** Most of this plan is about that part.
 
-**Status:** steps C1 and C2 are built: the chart, and messages between agents with their guardrails. Shared memory and the rest are not.
+**Status:** steps C1 to C3 are built: the chart, messages between agents with their guardrails, and shared memory (without work-log digests, which are C8). The rest is not.
 
 ## What it looks like
 
@@ -118,7 +118,7 @@ How it gets into an agent's head, from least to most effort:
 
 1. **Pulled:** `recall(query)` searches all layers. Cheap, but only when the agent thinks to ask.
 2. **Briefing on delivery:** every delivered message comes with the sender's role, the thread so far and the top few matching memory entries. This is the part that makes "ask the CTO" work without the CTO starting from nothing.
-3. **Briefing on start:** an agent that takes a role, or a new session started for one, gets the role's description, the company memory and its project memory (`--append-system-prompt` for Claude, the first message for Codex, the `SessionStart` hook for Claude sessions started elsewhere).
+3. **Briefing on start:** `aw mcp` adds the pinned and newest company and project entries to its server instructions, which Claude Code and Codex both pass to the model. An agent that takes a role also gets what its earlier holders recorded and the role's recent messages.
 4. **Digests:** after an agent's turn ends, a cheap model (Haiku, or a local model through Ollama) turns the new part of its transcript into two or three work-log lines. Off by default, because it costs money and reads transcripts.
 
 Storage: one SQLite file, `~/.agentwatch/company.db`, with full-text search (FTS5), through Node's built-in `node:sqlite` so no new native dependency. Each entry records who wrote it, when, its scope and its source thread. The page has a **Memory** view where you can read, edit, pin and delete entries, and memory can be exported to Markdown. Agents never edit memory files inside a project; AgentWatch keeps memory outside your repositories.

@@ -65,6 +65,8 @@ export interface BusOptions {
   approvals?: Approvals;
   /** A way to type into this agent right now, if there is one. */
   typist?: (agentId: string) => ((text: string) => Promise<void>) | undefined;
+  /** What shared memory has to say about a message, for its reader. */
+  context?: (message: Message, reader: string) => string;
   /** How a node is called, for messages and cards. */
   label: (node: Node) => string;
   now?: () => number;
@@ -309,7 +311,7 @@ export class Bus extends EventEmitter<{ change: [] }> {
   }
 
   /** What an agent is shown: who it is from, that it is not you, and enough of the thread to follow. */
-  brief(thread: Thread, message: Message): string {
+  brief(thread: Thread, message: Message, reader?: string): string {
     const short = (t: string) => (t.length > 300 ? `${t.slice(0, 299)}…` : t);
     const earlier = thread.messages.slice(0, thread.messages.indexOf(message)).slice(-4);
     const kind = { ask: 'They ask', tell: 'They tell you', reply: 'They answer' }[message.kind];
@@ -317,6 +319,7 @@ export class Bus extends EventEmitter<{ change: [] }> {
       `${MARKER}, thread ${thread.id}] This is from a colleague, not from your user: ${this.options.label(message.from)}.`,
       earlier.length ? `Earlier in this thread:\n${earlier.map((m) => `- ${this.options.label(m.from)}: ${short(m.text)}`).join('\n')}` : '',
       `${kind}: ${message.text}`,
+      reader ? (this.options.context?.(message, reader) ?? '') : '',
       message.kind === 'ask'
         ? `Answer with the agentwatch reply tool, thread "${thread.id}".`
         : `Use the agentwatch reply tool, thread "${thread.id}", only if something needs saying back.`,
@@ -341,7 +344,7 @@ export class Bus extends EventEmitter<{ change: [] }> {
         this.settling.set(agent, this.now() + SETTLE_MS);
         // Marked first, so it cannot be typed twice.
         this.markDelivered(message, agent, 'terminal');
-        due.push([type, this.brief(thread, message)]);
+        due.push([type, this.brief(thread, message, agent)]);
       }
     }
     if (!due.length) return;

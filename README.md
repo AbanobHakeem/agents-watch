@@ -128,7 +128,20 @@ Guardrails:
 - **Pause messages** holds everything between agents.
 - Agents cannot approve each other's actions.
 
-Agents do not share memory yet: that is the next step in [the plan](docs/COMPANY_PLAN.md). Antigravity and local models cannot use these tools yet, but you can place them in the chart from the page.
+### Shared memory
+
+Agents record facts and decisions for each other: tell one "remember that we bill in EGP and USD only", or let it record what it decides. The **Memory** view lists everything, and lets you add, edit, pin, remove and export it.
+
+Memory reaches agents without you asking:
+
+- **As a session starts**, it gets the pinned and newest entries for the company and its project.
+- **With a colleague's message**, the entries that bear on it come along.
+- **When an agent takes a role**, it gets what the role's earlier holders recorded and the role's recent messages.
+- **Any time**, an agent can search it, past messages included.
+
+An entry is for the whole company or for one project. Search covers every project, so what one agent records can be read by any other, **including one from another provider**: a note recorded by a Claude agent may be sent to OpenAI as part of a Codex agent's context. Do not record what one of them should not see. Entries that look like passwords or keys are refused, but that check is not complete. The memory is one file only you can read, `~/.agentwatch/company.db`.
+
+Antigravity and local models cannot use these tools yet, but you can place them in the chart from the page.
 
 ## Security
 

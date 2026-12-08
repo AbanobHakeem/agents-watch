@@ -12,6 +12,8 @@ import { readServiceFile } from './platform/runtime.ts';
 const PROTOCOL_VERSIONS = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
 /** Longer than the longest a question waits for its answer. */
 const CALL_TIMEOUT_MS = 90_000;
+/** An agent waits for this as it starts, so it must be quick or not at all. */
+const BRIEFING_TIMEOUT_MS = 1_500;
 
 type Id = string | number;
 interface Message {
@@ -26,6 +28,40 @@ function write(message: object): void {
 }
 
 const toolText = (text: string, isError = false) => ({ content: [{ type: 'text', text }], ...(isError && { isError }) });
+
+/** The company's notes about where this agent is starting, or nothing if AgentWatch cannot say quickly. */
+function startingNotes(): Promise<string> {
+  const service = readServiceFile();
+  if (!service || new URL(service.url).hostname !== '127.0.0.1') return Promise.resolve('');
+  return new Promise((resolve) => {
+    const req = http.request(
+      new URL('/api/company/briefing', service.url),
+      {
+        method: 'POST',
+        timeout: BRIEFING_TIMEOUT_MS,
+        headers: { Authorization: `Bearer ${service.adminToken}`, 'Content-Type': 'application/json' },
+      },
+      (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => (text += c));
+        res.on('end', () => {
+          try {
+            const notes = res.statusCode === 200 ? JSON.parse(text).text : '';
+            resolve(typeof notes === 'string' ? notes : '');
+          } catch {
+            resolve('');
+          }
+        });
+        res.on('error', () => resolve(''));
+      },
+    );
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(''));
+    req.on('close', () => resolve(''));
+    req.end(JSON.stringify({ cwd: process.cwd() }));
+  });
+}
 
 /** Asks the service. Read afresh each time, so a restarted AgentWatch is found again. */
 function callService(name: string, args: unknown, thread?: unknown): Promise<{ text: string; isError?: boolean }> {
@@ -68,13 +104,14 @@ async function handle(message: Message): Promise<void> {
   switch (method) {
     case 'initialize': {
       const asked = params?.protocolVersion;
+      const notes = await startingNotes();
       return write({
         id,
         result: {
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS.at(-1),
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'agentwatch', title: 'AgentWatch company', version: '0.1.0' },
-          instructions: COMPANY_INSTRUCTIONS,
+          instructions: notes ? `${COMPANY_INSTRUCTIONS}\n\n${notes}` : COMPANY_INSTRUCTIONS,
         },
       });
     }

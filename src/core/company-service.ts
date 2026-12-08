@@ -2,6 +2,8 @@
 // guard that makes a chart change wait for you when the agent is acting on a colleague's words.
 
 import type { Approvals } from './approvals.ts';
+import { MEMORY_LABEL, noteLine, projectOf, roleNotes, searchThreads } from './briefing.ts';
+import { MemoryError, type Memory, type Scope } from './memory.ts';
 import type { Bus, Message } from './bus.ts';
 import { ChartError, type Company } from './company.ts';
 import { callTool, isSubagent, label, resolve, type CallResult } from './company-calls.ts';
@@ -21,6 +23,7 @@ export interface CompanyContext {
   store: Store;
   company: Company;
   bus?: Bus;
+  memory?: Memory;
   approvals?: Approvals;
 }
 
@@ -31,12 +34,18 @@ export async function companyCall(
   ctx: CompanyContext,
   gone?: AbortSignal,
 ): Promise<CallResult> {
-  const { store, company, bus, approvals } = ctx;
+  const { store, company, bus, memory, approvals } = ctx;
   const me = callerId ? store.get(callerId) : undefined;
   // The chart tools explain an unknown caller themselves.
   if (!me) return callTool(name, args, callerId, store, company);
 
-  const answer = await run();
+  let answer = await run();
+  // Whoever takes a role, or asks who they are, hears what the role and the company know.
+  const role = company.roleOf(me.id);
+  if (memory && role && !answer.isError && (name === 'take_role' || name === 'whoami')) {
+    const notes = roleNotes(role, me, memory, company, bus);
+    if (notes) answer = { ...answer, text: `${answer.text}\n\n${notes}` };
+  }
   const waiting = bus && !bus.paused && name !== 'inbox' ? bus.pendingFor(me.id).length : 0;
   if (!waiting) return answer;
   return { ...answer, text: `${answer.text}\n\nYou have ${waiting} unread message${waiting > 1 ? 's' : ''} from colleagues: call inbox.` };
@@ -60,6 +69,7 @@ export async function companyCall(
         text: 'Not changed yet. You are acting on a colleague\'s message, so your user has been asked to approve it on the AgentWatch page.',
       };
     }
+    if (name === 'remember' || name === 'recall') return useMemory();
     if (!['ask', 'tell', 'reply', 'inbox'].includes(name)) return callTool(name, args, me!.id, store, company);
 
     if (!bus) return { isError: true, text: 'This AgentWatch cannot pass messages.' };
@@ -70,7 +80,7 @@ export async function companyCall(
         if (bus.paused) return { text: 'Your user has paused messages between agents.' };
         const pending = bus.readInbox(me!.id);
         if (!pending.length) return { text: 'No messages waiting.' };
-        return { text: pending.map(({ thread, message }) => bus.brief(thread, message)).join('\n\n---\n\n') };
+        return { text: pending.map(({ thread, message }) => bus.brief(thread, message, me!.id)).join('\n\n---\n\n') };
       }
       if (name === 'reply') {
         const { thread, message } = bus.reply(me!.id, text('thread'), text('message'));
@@ -86,7 +96,7 @@ export async function companyCall(
       const coming = !!message.delivered || (!bus.paused && !message.held && !!recipient?.terminalId && !recipient.terminalExited);
       if (seconds && coming) {
         const reply = await bus.waitForReply(thread.id, me!.id, seconds * 1000, gone);
-        if (reply) return { text: bus.brief(thread, reply) };
+        if (reply) return { text: bus.brief(thread, reply, me!.id) };
         return { text: `No answer yet (thread ${thread.id}). It will reach you as a message when it comes.` };
       }
       return { text: sent(thread.id, message) };
@@ -94,6 +104,49 @@ export async function companyCall(
       if (err instanceof ChartError) return { isError: true, text: err.message };
       throw err;
     }
+  }
+
+  function useMemory(): CallResult {
+    if (!memory) return { isError: true, text: 'This AgentWatch has no shared memory.' };
+    const text = (key: string) => (typeof args[key] === 'string' ? (args[key] as string) : '');
+    const scope = args.scope === 'company' || args.scope === 'project' ? (args.scope as Scope) : undefined;
+    const project = projectOf(me!);
+    if (name === 'remember') {
+      if (!scope) return { isError: true, text: 'scope must be "company" or "project".' };
+      const role = company.roleOf(me!.id);
+      const called = role?.title ?? me!.name ?? me!.title ?? 'An agent';
+      try {
+        const entry = memory.add({
+          text: text('text'),
+          scope,
+          project,
+          tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+          author: `${called.slice(0, 60)}, ${me!.source}`,
+          authorAgent: me!.id,
+        });
+        return { text: `Remembered for the ${scope === 'company' ? 'company' : 'project'} (${entry.id}).` };
+      } catch (err) {
+        if (err instanceof MemoryError) return { isError: true, text: err.message };
+        throw err;
+      }
+    }
+    const query = text('query');
+    const found = memory.search(query, {
+      ...(scope && { scope }),
+      ...(scope === 'project' && { project: project ?? '' }),
+    });
+    // Asked for one kind of memory, past messages are left out.
+    const said = !scope && bus ? searchThreads(bus, query) : [];
+    const parts = [];
+    if (found.length) parts.push(`${MEMORY_LABEL}:\n${found.map((e) => noteLine(e, 1000)).join('\n')}`);
+    if (said.length) {
+      parts.push(
+        `From past messages between agents:\n${said
+          .map((m) => `- ${label(m.from, store, company)} → ${label(m.to, store, company)}, ${m.at.slice(0, 10)}: ${m.text.slice(0, 400)}`)
+          .join('\n')}`,
+      );
+    }
+    return { text: parts.join('\n\n') || 'Nothing recorded about that.' };
   }
 
   function sent(thread: string, message: Message): string {

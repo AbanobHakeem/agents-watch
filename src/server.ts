@@ -22,6 +22,9 @@ import { Approvals } from './core/approvals.ts';
 import { ChartError, type Company } from './core/company.ts';
 import { companyCall } from './core/company-service.ts';
 import type { Bus } from './core/bus.ts';
+import { startNotes } from './core/briefing.ts';
+import { MemoryError, type Memory } from './core/memory.ts';
+import { repoRoot } from './platform/repo.ts';
 import type { Devices } from './core/devices.ts';
 import { handleHook } from './core/hook-handler.ts';
 import { STAGES, type Stage } from './core/roles.ts';
@@ -61,6 +64,7 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/tree.js': { file: 'tree.js', type: 'text/javascript; charset=utf-8' },
   '/chart.js': { file: 'chart.js', type: 'text/javascript; charset=utf-8' },
   '/threads.js': { file: 'threads.js', type: 'text/javascript; charset=utf-8' },
+  '/memory.js': { file: 'memory.js', type: 'text/javascript; charset=utf-8' },
   '/notify.js': { file: 'notify.js', type: 'text/javascript; charset=utf-8' },
   '/phone.js': { file: 'phone.js', type: 'text/javascript; charset=utf-8' },
   '/terminal.js': { file: 'terminal.js', type: 'text/javascript; charset=utf-8' },
@@ -117,6 +121,8 @@ export interface ServerOptions {
   company?: Company;
   /** Messages between agents. */
   bus?: Bus;
+  /** What the company knows. */
+  memory?: Memory;
   /** Which agent a call to the company tools came from. */
   identify?: (pid: number, thread?: string) => string | undefined;
 }
@@ -321,6 +327,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return send(res, 200, { text: text.slice(0, MAX_PLAN) });
       }
 
+      if (url.pathname === '/api/memory/export' && !fromPhone) {
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/markdown; charset=utf-8' });
+        return res.end(opts.memory?.toMarkdown() ?? '');
+      }
+
       if (url.pathname === '/api/stream') return stream(req, res, device);
 
       return send(res, 404, { error: 'not found' });
@@ -425,6 +436,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
 
     if (pathname.startsWith('/api/company/')) return company(res, pathname, body, admin);
+    if (pathname.startsWith('/api/memory/')) return remember(res, pathname, body, admin);
 
     const answered = pathname.match(/^\/api\/approvals\/([0-9a-f]+)$/);
     if (answered) {
@@ -584,6 +596,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!chart) return send(res, 404, { error: 'not found' });
     const text = (key: string) => (typeof body[key] === 'string' ? (body[key] as string) : undefined);
 
+    // As `aw mcp` starts, so a new agent knows the essentials of where it is.
+    if (pathname === '/api/company/briefing') {
+      if (!admin) return send(res, 403, { error: 'only for agents, through aw mcp' });
+      const cwd = text('cwd');
+      return send(res, 200, { text: opts.memory && cwd ? startNotes(opts.memory, repoRoot(cwd) ?? cwd) : '' });
+    }
+
     if (pathname === '/api/company/call') {
       if (!admin) return send(res, 403, { error: 'only for agents, through aw mcp' });
       const name = text('name');
@@ -599,7 +618,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       const gone = new AbortController();
       res.on('close', () => gone.abort());
-      const answer = await companyCall(name, args, caller, { store, company: chart, bus: opts.bus, approvals }, gone.signal);
+      const answer = await companyCall(name, args, caller, { store, company: chart, bus: opts.bus, memory: opts.memory, approvals }, gone.signal);
       if (res.destroyed) return;
       return send(res, 200, answer);
     }
@@ -638,6 +657,35 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       throw err;
     }
     return send(res, 404, { error: 'not found' });
+  }
+
+  /** Your own changes to shared memory. Agents write it through their tools, never here. */
+  function remember(res: http.ServerResponse, pathname: string, body: Record<string, unknown>, admin: boolean) {
+    const memory = opts.memory;
+    if (!memory) return send(res, 404, { error: 'not found' });
+    if (admin) return send(res, 403, { error: 'change memory from the AgentWatch page' });
+    try {
+      if (pathname === '/api/memory/add') {
+        const { text, project } = body;
+        if (typeof text !== 'string') return send(res, 400, { error: 'text is required' });
+        const scoped = typeof project === 'string' && project !== '';
+        const entry = memory.add({ text, scope: scoped ? 'project' : 'company', ...(scoped && { project }), author: 'You' });
+        return send(res, 201, { id: entry.id });
+      }
+      const on = pathname.match(/^\/api\/memory\/(m[0-9a-f]+)\/(edit|delete)$/);
+      if (!on) return send(res, 404, { error: 'not found' });
+      const done =
+        on[2] === 'delete'
+          ? memory.remove(on[1]!)
+          : memory.edit(on[1]!, {
+              ...(typeof body.text === 'string' && { text: body.text }),
+              ...(typeof body.pinned === 'boolean' && { pinned: body.pinned }),
+            });
+      return done ? send(res, 200, {}) : send(res, 404, { error: 'no such entry' });
+    } catch (err) {
+      if (err instanceof MemoryError) return send(res, 409, { error: err.message });
+      throw err;
+    }
   }
 
   /** Replay what the terminal has shown, then follow it. */
@@ -681,6 +729,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       onThreads();
       opts.bus.on('change', onThreads);
     }
+    const onMemory = () => write('memory', opts.memory!.list());
+    if (opts.memory) {
+      onMemory();
+      opts.memory.on('change', onMemory);
+    }
     const onCompany = () => write('company', opts.company!.snapshot());
     if (opts.company) {
       onCompany();
@@ -712,6 +765,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       store.off('models', onModels);
       opts.company?.off('change', onCompany);
       opts.bus?.off('change', onThreads);
+      opts.memory?.off('change', onMemory);
       opts.tasks?.off('change', onTasks);
       approvals.off('change', onApprovals);
       // With no page open, hand Claude's questions back to Claude.

@@ -7,6 +7,8 @@ import { Approvals } from './core/approvals.ts';
 import { Company } from './core/company.ts';
 import { identifyCaller, label } from './core/company-calls.ts';
 import { Bus } from './core/bus.ts';
+import { notesFor } from './core/briefing.ts';
+import { Memory } from './core/memory.ts';
 import { Devices } from './core/devices.ts';
 import { linkByProcessTree } from './core/hierarchy.ts';
 import { withdrawAnswered } from './core/hook-handler.ts';
@@ -43,7 +45,15 @@ const terminals = new Terminals(store, undefined, approvals);
 const company = new Company(store, path.join(dataDir, 'company.json'));
 /** The company tools find their caller from the process that started `aw mcp`, or its Codex thread. */
 const identify = (pid: number, thread?: string) => identifyCaller(pid, scanner, store, terminals.list(), thread);
+/** Without SQLite the rest still works, only with nothing shared. */
+let memory: Memory | undefined;
+try {
+  memory = new Memory(path.join(dataDir, 'company.db'));
+} catch (err) {
+  console.log(`Shared memory is off: ${(err as Error).message}\n`);
+}
 const bus = new Bus(store, company, {
+  context: (message, reader) => (memory ? notesFor(memory, message, store.get(reader)) : ''),
   file: path.join(dataDir, 'threads.json'),
   approvals,
   label: (node) => label(node, store, company),
@@ -107,7 +117,7 @@ if (push) {
   approvals.on('change', () => push.changed());
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus, memory });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
@@ -175,6 +185,7 @@ const shutdown = async () => {
   antigravity.stop();
   await local.stop();
   await server.close();
+  memory?.close();
   process.exit(0);
 };
 process.on('SIGINT', shutdown);

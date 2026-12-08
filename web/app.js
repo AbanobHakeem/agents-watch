@@ -9,6 +9,7 @@ import { openTerminal } from './terminal.js';
 import { buildTree } from './tree.js';
 import { chartForest, isMember, nodeLabel, renderChart } from './chart.js';
 import { renderThreads } from './threads.js';
+import { createMemoryView } from './memory.js';
 import { createWorld } from './world.js';
 import { matchCommands, slashQuery } from './complete.js';
 import { play, setSoundsOn, soundForChange, soundsOn, unlockSounds } from './sounds.js';
@@ -56,11 +57,12 @@ let chartErrorTimer;
 let groupBy = localStorage.getItem(GROUP_KEY) === 'task' ? 'task' : 'repo';
 const listEl = document.getElementById('agents');
 const worldEl = document.getElementById('world');
-const LAYOUTS = ['world', 'watch', 'cards', 'chart'];
+const LAYOUTS = ['world', 'watch', 'cards', 'chart', 'memory'];
 let layout = LAYOUTS.includes(localStorage.getItem(LAYOUT_KEY)) ? localStorage.getItem(LAYOUT_KEY) : 'world';
 /** World and Watch are the same office in different dress. */
 const inOffice = () => layout === 'world' || layout === 'watch';
 const chartEl = document.getElementById('chart');
+const memoryEl = document.getElementById('memory');
 const world = createWorld(worldEl, {
   onSelect: (id) => select(id),
   sourceLabel: (source) => SOURCE_LABEL[source] ?? source,
@@ -325,11 +327,12 @@ function render() {
   listEl.hidden = layout !== 'cards';
   worldEl.hidden = !inOffice();
   chartEl.hidden = layout !== 'chart';
+  memoryEl.hidden = layout !== 'memory';
   worldEl.dataset.skin = layout;
   // In the office everyone is shown: collapsing is for the cards.
   if (inOffice()) world.render(buildTree(shown, new Set(), groupBy), { selectedId, unread });
   else if (layout === 'cards') arrange(listEl, groups.map(groupSection));
-  else if (!draggingInChart) drawChart(shown);
+  else if (layout === 'chart' && !draggingInChart) drawChart(shown);
   if (focused?.isConnected && listEl.contains(focused) && focused !== document.activeElement) focused.focus();
   for (const map of [nodes, cardEls]) for (const [id] of map) if (!agents.has(id)) map.delete(id);
   for (const [key, section] of groupEls) if (!section.isConnected) groupEls.delete(key);
@@ -337,6 +340,25 @@ function render() {
   renderDetailHead();
   soundChanges(shown);
 }
+
+// Changes to memory are for the computer; the phone may read it.
+const memoryView = createMemoryView(memoryEl, {
+  projects: () => [...new Set([...agents.values()].map((a) => a.repo ?? a.cwd).filter(Boolean))].sort(),
+  ...(!onPhone && {
+    add: (text, project) => post('/api/memory/add', { text, project }),
+    edit: (id, patch) => post(`/api/memory/${id}/edit`, patch),
+    remove: (id) => post(`/api/memory/${id}/delete`, {}),
+    exportAll: async () => {
+      const res = await fetch('/api/memory/export', { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error('Could not export');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await res.blob());
+      link.download = 'agentwatch-memory.md';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    },
+  }),
+});
 
 function drawChart(shown) {
   const focusedNode = chartEl.contains(document.activeElement) ? document.activeElement.dataset.node : undefined;
@@ -1429,6 +1451,7 @@ function connect() {
     line.hidden = !models.length;
     line.textContent = `Local models loaded: ${models.join(', ')}`;
   });
+  source.addEventListener('memory', (e) => memoryView.update(JSON.parse(e.data)));
   source.addEventListener('threads', (e) => {
     conversations = JSON.parse(e.data);
     render();

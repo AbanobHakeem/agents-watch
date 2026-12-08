@@ -730,3 +730,13 @@ select.pill { width: auto; padding: 3px 8px; }
 .message-row { padding: 6px 0; border-top: 1px solid var(--line); }
 .message-text { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; }
 .waiting-note { color: var(--waiting); }
+
+/* Shared memory. */
+#memory { padding: 0 16px 24px; max-width: 852px; }
+.memory-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.memory-add textarea { flex: 1 1 100%; resize: vertical; }
+.memory-add select { width: auto; }
+.memory-add .pill { border-color: var(--line); }
+.memory-search { width: 100%; margin-bottom: 12px; }
+.memory-list textarea { width: 100%; resize: vertical; margin-bottom: 6px; }
+.memory-actions { display: flex; gap: 4px; margin-top: 6px; }
