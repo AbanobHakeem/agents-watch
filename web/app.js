@@ -372,6 +372,12 @@ function drawChart(shown) {
     onSelect: (id) => select(id),
     onMove: (node, manager) => void changeChart('/api/company/manager', { node, manager }),
     onDeleteRole: (id) => void changeChart(`/api/company/roles/${encodeURIComponent(id)}/delete`, {}),
+    // Agents are started on the computer, not from a phone.
+    ...(!onPhone && {
+      onHire: (title) => openNewAgent(title ?? '', true),
+      onResume: (id) => void changeChart(`/api/agents/${encodeURIComponent(id)}/continue`, {}),
+      onAutoResume: (id, on) => void changeChart(`/api/company/roles/${encodeURIComponent(id)}/resume`, { on }),
+    }),
   });
   renderThreads(chartEl, conversations, {
     // A role is called by its title; an agent by its name.
@@ -1050,7 +1056,17 @@ document.getElementById('recent').addEventListener('click', (e) => {
   if (dir) void browse(dir);
 });
 
-newButton.addEventListener('click', () => {
+const roleInput = document.getElementById('new-role');
+/** The role's description is only asked for when there is a role. */
+function showRoleFields() {
+  const title = roleInput.value.trim();
+  const role = company.roles.find((r) => r.title.toLowerCase() === title.toLowerCase());
+  document.getElementById('new-hire').hidden = !title;
+  document.getElementById('new-charter').placeholder = role?.charter ?? 'What it is responsible for';
+}
+roleInput.addEventListener('input', showRoleFields);
+
+function openNewAgent(role = '', hiring = false) {
   const recent = [...new Set([...agents.values()].map((a) => a.repo ?? a.cwd).filter(Boolean))].sort().slice(0, 8);
   document.getElementById('recent').replaceChildren(
     ...recent.map((dir) => {
@@ -1062,15 +1078,27 @@ newButton.addEventListener('click', () => {
     }),
   );
   newError.textContent = '';
+  document.getElementById('new-title').textContent = hiring ? 'Hire an agent' : 'New agent';
+  document.getElementById('role-titles').replaceChildren(...company.roles.map((r) => new Option(r.title, r.title)));
+  roleInput.value = role;
+  document.getElementById('new-charter').value = '';
+  showRoleFields();
   newDialog.showModal();
   void browse(picker.path ?? recent[0]);
-});
+  if (hiring && !role) roleInput.focus();
+}
+newButton.addEventListener('click', () => openNewAgent());
 document.getElementById('new-cancel').addEventListener('click', () => newDialog.close());
 document.getElementById('new-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = new FormData(e.target);
   try {
-    const terminal = await post('/api/terminals', { command: form.get('command'), cwd: form.get('cwd').trim() });
+    const title = form.get('role').trim();
+    const terminal = await post('/api/terminals', {
+      command: form.get('command'),
+      cwd: form.get('cwd').trim(),
+      ...(title && { position: { title, charter: form.get('charter') } }),
+    });
     newDialog.close();
     openWhenSeen = terminal.id;
     openStarted();

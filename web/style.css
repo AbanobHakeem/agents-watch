@@ -702,7 +702,8 @@ select.pill { width: auto; padding: 3px 8px; }
 .org-card.vacant { border-style: dashed; background: none; }
 .org-card.vacant .avatar { filter: grayscale(1); opacity: 0.45; }
 .org-card .avatar { --size: 36px; }
-.org-card .pill { margin-left: auto; }
+.org-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-left: auto; }
+.org-card.vacant { flex-wrap: wrap; }
 .org-card.drop, .org-loose.drop { outline: 2px dashed var(--turn); outline-offset: 3px; }
 .org-text { min-width: 0; display: flex; flex-direction: column; }
 .org-role { font-size: 13.5px; }

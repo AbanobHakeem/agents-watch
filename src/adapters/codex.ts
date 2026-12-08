@@ -34,6 +34,17 @@ interface ThreadState {
   lastAction?: string;
 }
 
+/**
+ * Codex 0.174 and later keep a lock file for each open session, so one without it is closed even
+ * while other Codex processes run. Older sessions, and subagent threads, cannot be told this way.
+ */
+export function isClosedThread(root: string, meta: CodexMeta): boolean {
+  const [major = 0, minor = 0] = (meta.cliVersion ?? '').split('.').map(Number);
+  if (meta.subagent || meta.parentId || (major === 0 && !(minor >= 174))) return false;
+  const locks = path.join(root, 'thread-writer-locks');
+  return fs.existsSync(locks) && !fs.existsSync(path.join(locks, `${meta.id}.lock`));
+}
+
 export class CodexAdapter {
   private store: Store;
   private scanner: ProcessScanner;
@@ -188,7 +199,7 @@ export class CodexAdapter {
       id: `codex:${m.id}`,
       source: 'codex',
       status: codexStatus({
-        alive: this.codexRunning(),
+        alive: this.codexRunning() && !isClosedThread(this.paths.root, m),
         turnOpen: state.turnOpen,
         lastEventAt: state.lastEventAt,
       }),

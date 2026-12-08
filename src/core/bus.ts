@@ -2,7 +2,9 @@
 //
 // A message is addressed to a chart node, so one sent to a role reaches whoever holds the role when
 // it is delivered. It is delivered by typing it into a terminal AgentWatch owns, once the agent's
-// turn has ended, or else it waits until the agent reads its inbox.
+// turn has ended. A Codex session open elsewhere is given it with `codex queue`. A Claude session
+// that is listening (a hook) is told there is mail and reads it from its inbox. Both also between
+// turns. Otherwise it waits until the agent looks.
 //
 // An agent that has been given a colleague's message is in a "colleague turn" until you say
 // something to it again. In such a turn it may only message along the chain, and may not change
@@ -28,6 +30,10 @@ const RATE_WINDOW_MS = 10 * 60_000;
 const RATE_LIMIT = 10;
 /** After typing a message, wait this long before typing another: the agent takes a moment to start. */
 const SETTLE_MS = 20_000;
+/** After a message could not be queued, how long before trying that agent again. */
+const RETRY_MS = 5 * 60_000;
+/** The shortest time between two reopenings of the same session. */
+const RESUME_EVERY_MS = 10 * 60_000;
 const TICK_MS = 2_000;
 
 export type MessageKind = 'ask' | 'tell' | 'reply';
@@ -42,7 +48,7 @@ export interface Message {
   at: string;
   /** Waiting for you to let the conversation go on. */
   held?: boolean;
-  delivered?: { agent: string; at: string; how: 'terminal' | 'inbox' | 'answer'; cost?: number };
+  delivered?: { agent: string; at: string; how: 'terminal' | 'queue' | 'inbox' | 'answer'; cost?: number };
 }
 
 export interface Thread {
@@ -65,6 +71,10 @@ export interface BusOptions {
   approvals?: Approvals;
   /** A way to type into this agent right now, if there is one. */
   typist?: (agentId: string) => ((text: string) => Promise<void>) | undefined;
+  /** A way to queue a message for a session open somewhere else, if its tool has one. */
+  queue?: (agentId: string) => ((text: string) => Promise<void>) | undefined;
+  /** Reopen a finished session, for a role you allowed to be woken by a message. */
+  resume?: (agentId: string) => void;
   /** What shared memory has to say about a message, for its reader. */
   context?: (message: Message, reader: string) => string;
   /** How a node is called, for messages and cards. */
@@ -83,6 +93,12 @@ export class Bus extends EventEmitter<{ change: [] }> {
   private settling = new Map<string, number>();
   /** Threads whose asker is waiting in the tool call for the answer. */
   private answering = new Map<string, { agent: string; done: (m: Message) => void }>();
+  /** Sessions waiting in a hook to be told there is mail, by agent id. */
+  /** When each session was last reopened for mail, so it is not reopened over and over. */
+  private resumed = new Map<string, number>();
+  private waitingHooks = new Map<string, (mail: boolean) => void>();
+  /** Messages whose recipient has been told once, so one it does not read cannot wake it again. */
+  private told = new Set<string>();
   private timer?: NodeJS.Timeout;
   paused = false;
 
@@ -145,8 +161,7 @@ export class Bus extends EventEmitter<{ change: [] }> {
   /** The agent a node would reach now, if one is at work there. */
   recipientOf(node: Node): string | undefined {
     const id = this.company.agentAt(this.current(node));
-    const agent = id ? this.store.get(id) : undefined;
-    return agent && agent.status !== 'finished' ? id : undefined;
+    return id && this.company.atWork(id) ? id : undefined;
   }
 
   /** Along the chain: your manager, your reports, and whoever shares your manager. */
@@ -283,6 +298,73 @@ export class Bus extends EventEmitter<{ change: [] }> {
     });
   }
 
+  /**
+   * Waits until there is new mail for this agent and its turn is over. Resolves false when it should
+   * stop waiting: its session ended, or a later call for the same agent took its place.
+   */
+  listen(agentId: string, gone?: AbortSignal): Promise<boolean> {
+    this.waitingHooks.get(agentId)?.(false);
+    if (gone?.aborted) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const answer = (mail: boolean) => {
+        gone?.removeEventListener('abort', stop);
+        if (this.waitingHooks.get(agentId) === answer) this.waitingHooks.delete(agentId);
+        resolve(mail);
+      };
+      const stop = () => answer(false);
+      gone?.addEventListener('abort', stop);
+      this.waitingHooks.set(agentId, answer);
+      void this.deliver();
+    });
+  }
+
+  /** Will this agent hear of this message without anyone's help, or has it just been told? */
+  willHear(message: Message, agentId: string): boolean {
+    if (this.waitingHooks.has(agentId) || this.told.has(`${message.id} ${agentId}`)) return true;
+    return !this.ownsTerminal(agentId) && !!this.options.queue?.(agentId);
+  }
+
+  /** Is an empty role's last holder being brought back for the mail waiting there? */
+  isResuming(to: Node): boolean {
+    const node = this.current(to);
+    const holder = node.startsWith('role:') ? this.company.role(node.slice('role:'.length))?.holder : undefined;
+    return !!holder && !this.paused && (this.resumed.get(holder) ?? 0) > this.now();
+  }
+
+  /** Mail for an empty role: bring its last holder back, if you allowed that for the role. */
+  private rouse(to: Node): void {
+    const node = this.current(to);
+    const role = node.startsWith('role:') ? this.company.role(node.slice('role:'.length)) : undefined;
+    const holder = role?.autoResume ? role.holder : undefined;
+    if (!holder || !this.store.get(holder) || this.company.atWork(holder)) return;
+    if ((this.resumed.get(holder) ?? 0) > this.now()) return;
+    this.resumed.set(holder, this.now() + RESUME_EVERY_MS);
+    this.options.resume?.(holder);
+  }
+
+  private ownsTerminal(agentId: string): boolean {
+    const agent = this.store.get(agentId);
+    return !!agent?.terminalId && !agent.terminalExited;
+  }
+
+  private betweenTurns(agentId: string): boolean {
+    const agent = this.store.get(agentId);
+    return !!agent && !agent.blocked && (agent.status === 'waiting' || agent.status === 'idle');
+  }
+
+  private tellListeners(): void {
+    for (const [agentId, answer] of this.waitingHooks) {
+      if (this.store.get(agentId)?.status === 'finished') answer(false);
+      // Between turns only, so a colleague never cuts into a task you gave. A session with a
+      // terminal of ours has its mail typed in instead.
+      if (this.paused || !this.betweenTurns(agentId) || this.ownsTerminal(agentId)) continue;
+      const fresh = this.pendingFor(agentId).filter(({ message }) => !this.told.has(`${message.id} ${agentId}`));
+      if (!fresh.length) continue;
+      for (const { message } of fresh) this.told.add(`${message.id} ${agentId}`);
+      answer(true);
+    }
+  }
+
   /** Messages this agent has not been given yet, oldest first. */
   pendingFor(agentId: string): Array<{ thread: Thread; message: Message }> {
     const found: Array<{ thread: Thread; message: Message }> = [];
@@ -328,28 +410,42 @@ export class Bus extends EventEmitter<{ change: [] }> {
       .join('\n');
   }
 
-  /** Type waiting messages into the agents that can take one now. */
+  /** Give waiting messages to the agents that can take one now, and tell those listening. */
   async deliver(): Promise<void> {
-    if (this.paused || !this.options.typist) return;
-    const due: Array<[(text: string) => Promise<void>, string]> = [];
+    this.tellListeners();
+    if (this.paused) return;
+    const due: Array<() => Promise<void>> = [];
     const taken = new Set<string>();
     for (const thread of this.threads.values()) {
       for (const message of thread.messages) {
         if (message.delivered || message.held) continue;
         const agent = this.recipientOf(message.to);
+        if (!agent) this.rouse(message.to);
         if (!agent || taken.has(agent) || (this.settling.get(agent) ?? 0) > this.now()) continue;
-        const type = this.options.typist(agent);
-        if (!type) continue;
+        const owned = this.ownsTerminal(agent);
+        const type = this.options.typist?.(agent);
+        const send = type ?? (!owned && this.betweenTurns(agent) ? this.options.queue?.(agent) : undefined);
+        if (!send) continue;
         taken.add(agent);
         this.settling.set(agent, this.now() + SETTLE_MS);
-        // Marked first, so it cannot be typed twice.
-        this.markDelivered(message, agent, 'terminal');
-        due.push([type, this.brief(thread, message, agent)]);
+        // Marked first, so it cannot be given twice.
+        const wasAnswering = this.inColleagueTurn(agent);
+        this.markDelivered(message, agent, type ? 'terminal' : 'queue');
+        const text = this.brief(thread, message, agent);
+        due.push(() =>
+          send(text).catch(() => {
+            // It never arrived: it waits again, in the inbox or for a later try.
+            delete message.delivered;
+            if (!wasAnswering) this.colleagueTurns.delete(agent);
+            this.settling.set(agent, this.now() + RETRY_MS);
+            this.changed();
+          }),
+        );
       }
     }
     if (!due.length) return;
     this.changed();
-    await Promise.all(due.map(([type, text]) => type(text)));
+    await Promise.all(due.map((send) => send()));
   }
 
   private newId(prefix: string, taken: Map<string, unknown>): string {

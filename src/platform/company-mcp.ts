@@ -38,6 +38,25 @@ export const TOOLS: Tool[] = [
   },
 ];
 
+/**
+ * The message hooks run in the background and wake Claude. A Claude Code that does not know how
+ * would run them in the foreground and stall at the end of every turn, so they are only added to a
+ * version they were tested on, or a newer one.
+ */
+export const WAKE_SINCE = '2.1.339';
+
+export function canBeWoken(version: string): boolean {
+  const parts = (v: string) => v.match(/\d+/g)?.slice(0, 3).map(Number) ?? [];
+  const [have, need] = [parts(version), parts(WAKE_SINCE)];
+  if (have.length < 3) return false;
+  const at = need.findIndex((n, i) => have[i] !== n);
+  return at === -1 || have[at]! > need[at]!;
+}
+
+export function claudeVersion(): string {
+  return String(run('claude', ['--version']).stdout ?? '').trim();
+}
+
 export interface Outcome {
   tool: string;
   ok: boolean;

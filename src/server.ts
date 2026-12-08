@@ -19,7 +19,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
 import { Approvals } from './core/approvals.ts';
-import { ChartError, type Company } from './core/company.ts';
+import { ChartError, type Company, cleanTitle } from './core/company.ts';
 import { companyCall } from './core/company-service.ts';
 import type { Bus } from './core/bus.ts';
 import { startNotes } from './core/briefing.ts';
@@ -31,7 +31,7 @@ import { STAGES, type Stage } from './core/roles.ts';
 import type { Tasks } from './core/tasks.ts';
 import { DEFAULT_RULES, type Rule } from './core/rules.ts';
 import type { Store } from './core/store.ts';
-import { cleanMessage, type Terminal, type Terminals } from './core/terminals.ts';
+import { cleanMessage, type Terminal, type Terminals, type Position } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
 import type { Certificate } from './platform/certificate.ts';
 import { listCommands } from './platform/commands.ts';
@@ -48,6 +48,12 @@ const IDENTIFY_WAIT_MS = 8_000;
 const IDENTIFY_EVERY_MS = 250;
 /** Agents the page offers under "New agent". */
 const PRESETS = ['claude', 'codex'];
+/**
+ * The first thing a hired agent is told. It is fixed text, so nothing an agent wrote (a role's title
+ * or description) is ever put on a command line: the agent reads those with its tools.
+ */
+export const HIRE_PROMPT =
+  'You have just been hired into a role in my AgentWatch company of agents. Call the agentwatch whoami tool to see the role and what it knows, then tell me briefly and wait for work.';
 const MAX_BODY = 64 * 1024;
 const MAX_PLAN = 100_000;
 const MAX_HOOK_BODY = 1024 * 1024;
@@ -125,6 +131,8 @@ export interface ServerOptions {
   memory?: Memory;
   /** Which agent a call to the company tools came from. */
   identify?: (pid: number, thread?: string) => string | undefined;
+  /** Does this Claude process stay open between turns, so that it can be woken? */
+  staysOpen?: (pid: number) => Promise<boolean>;
 }
 
 export interface RunningServer {
@@ -199,6 +207,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
+
+  if (terminals && opts.company) {
+    const chart = opts.company;
+    // Taken over if need be: you asked for this agent to have the role, and it was empty then.
+    terminals.onHired = (agentId, { title, charter }) => void chart.takeRole(agentId, title, charter, { takeOver: true });
+  }
 
   const handler = (fromPhone: boolean) => async (req: http.IncomingMessage, res: http.ServerResponse) => {
     try {
@@ -391,7 +405,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     const gone = new AbortController();
     res.on('close', () => gone.abort());
-    const answer = await handleHook(parseObject(text), { approvals, rules, watching: () => watchers > 0 }, gone.signal);
+    const context = { approvals, rules, watching: () => watchers > 0, bus: opts.bus, company: opts.company, staysOpen: opts.staysOpen };
+    const answer = await handleHook(parseObject(text), context, gone.signal);
     if (res.destroyed) return;
     const reply = answer ? JSON.stringify(answer) : '';
     res.writeHead(200, { ...SECURITY_HEADERS, 'x-aw-signature': sign(adminToken, 'reply', nonce, reply) });
@@ -527,10 +542,25 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!admin && (!PRESETS.includes(command) || args.length)) {
         return send(res, 403, { error: `the page can only start: ${PRESETS.join(', ')}` });
       }
+      let position: Position | undefined;
+      if (body.position !== undefined) {
+        const { title, charter } = (body.position ?? {}) as Record<string, unknown>;
+        if (!opts.company) return send(res, 409, { error: 'this AgentWatch has no company' });
+        // Like any change to the chart: only from the page, never with the token agents can read.
+        if (admin) return send(res, 403, { error: 'hire from the AgentWatch page' });
+        if (typeof title !== 'string' || !cleanTitle(title)) return send(res, 400, { error: 'a role needs a title' });
+        if (!PRESETS.includes(command) || args.length) return send(res, 400, { error: `only ${PRESETS.join(' and ')} can be hired` });
+        const role = opts.company.roleByTitle(title);
+        if (role && opts.company.heldNow(role)) {
+          return send(res, 409, { error: `${role.title} is held by an agent that is still working` });
+        }
+        position = { title: cleanTitle(title), ...(typeof charter === 'string' && charter.trim() && { charter }) };
+      }
       try {
         const terminal = terminals.start({
           command,
-          args,
+          args: position ? [HIRE_PROMPT] : args,
+          position,
           cwd,
           cols: size('cols'),
           rows: size('rows'),
@@ -645,6 +675,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         if (!title.trim()) chart.leaveRole(agent);
         // You are the one asking, so a role another agent holds is handed over.
         else chart.takeRole(agent, title, text('charter'), { takeOver: true });
+        return send(res, 200, {});
+      }
+      const waking = pathname.match(/^\/api\/company\/roles\/([^/]+)\/resume$/);
+      if (waking) {
+        if (typeof body.on !== 'boolean') return send(res, 400, { error: 'on must be true or false' });
+        if (!chart.setAutoResume(decodeURIComponent(waking[1]!), body.on)) return send(res, 404, { error: 'no such role' });
         return send(res, 200, {});
       }
       const deleting = pathname.match(/^\/api\/company\/roles\/([^/]+)\/delete$/);

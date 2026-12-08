@@ -3,8 +3,8 @@
 // The agent belongs to the service, so closing this window does not stop it.
 
 import http from 'node:http';
-import { hooksInstalled, settingsFile, setHooks } from './platform/claude-hooks.ts';
-import { companyStatus, MCP_NAME, setCompany } from './platform/company-mcp.ts';
+import { COMPANY_HOOKS, hooksInstalled, settingsFile, setHooks } from './platform/claude-hooks.ts';
+import { canBeWoken, claudeVersion, companyStatus, MCP_NAME, setCompany, WAKE_SINCE } from './platform/company-mcp.ts';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +25,7 @@ const USAGE = `Usage:
   aw ls
   aw attach <terminal id>
   aw hooks install | uninstall | status    approve Claude's actions from the page
-  aw company install | uninstall | status  give Claude Code and Codex the company tools (roles, reporting lines)
+  aw company install | uninstall | status  give Claude Code and Codex the company tools (roles, messages, memory)
   aw mcp                                   the company's MCP server; agents start it themselves
 
 Examples:
@@ -143,6 +143,17 @@ function company(action: string | undefined): void {
     else if (action === 'status') console.log(`${r.tool}: ${r.ok ? 'has' : 'does not have'} the company tools`);
     else if (!r.ok) console.log(`${r.tool}: could not ${action} them:\n  ${r.detail?.replace(/\n/g, '\n  ')}`);
     else console.log(`${r.tool}: ${action === 'install' ? `added the "${MCP_NAME}" MCP server` : `removed the "${MCP_NAME}" MCP server`}`);
+  }
+  // The hooks that let a colleague's message reach a Claude session started anywhere.
+  const claude = results.find((r) => r.tool === 'Claude Code');
+  if (action === 'status') {
+    console.log(`Claude Code message hooks: ${hooksInstalled(settingsFile(), COMPANY_HOOKS) ? 'installed' : 'not installed'}`);
+  } else if (action === 'install' && claude?.ok && !canBeWoken(claudeVersion())) {
+    setHooks(false, settingsFile(), COMPANY_HOOKS);
+    console.log(`Claude Code: no message hooks, they need version ${WAKE_SINCE} or newer. Update it and install again.`);
+  } else if (!claude?.missing && (claude?.ok || action === 'uninstall')) {
+    setHooks(action === 'install', settingsFile(), COMPANY_HOOKS);
+    console.log(`Claude Code: ${action === 'install' ? 'added' : 'removed'} the message hooks in ${settingsFile()}`);
   }
   if (action === 'install') console.log('Sessions started from now on have the tools. Ones already open need restarting.');
 }

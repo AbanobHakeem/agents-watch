@@ -20,7 +20,10 @@ export interface ProcessTree {
  */
 export function matchCodexProcesses(agents: Agent[], tree: ProcessTree): Map<number, string> {
   // Codex subagent threads carry a role and have no process of their own.
-  const threads = agents.filter((a) => a.source === 'codex' && a.startedAt && !a.role && !a.id.startsWith('term:'));
+  // A closed session has none either, and would make a newer one look like it could be either.
+  const threads = agents.filter(
+    (a) => a.source === 'codex' && a.startedAt && !a.role && !a.id.startsWith('term:') && a.status !== 'finished',
+  );
   const claims = new Map<string, number[]>();
   for (const proc of tree.agents.values()) {
     if (agentSourceOf(proc) !== 'codex') continue;
@@ -32,8 +35,22 @@ export function matchCodexProcesses(agents: Agent[], tree: ProcessTree): Map<num
     if (fits.length === 1) claims.set(fits[0]!.id, [...(claims.get(fits[0]!.id) ?? []), proc.pid]);
   }
   const owners = new Map<number, string>();
-  for (const [id, pids] of claims) if (pids.length === 1) owners.set(pids[0]!, id);
+  for (const [id, pids] of claims) {
+    // Codex can start helpers of its own, such as its background server, alongside a session.
+    // Processes of one family count as one: the session belongs to the one that started the rest.
+    const top = pids.filter((pid) => !hasAncestorIn(pid, pids, tree));
+    if (top.length === 1) owners.set(top[0]!, id);
+  }
   return owners;
+}
+
+function hasAncestorIn(pid: number, others: number[], tree: ProcessTree): boolean {
+  const seen = new Set([pid]);
+  for (let up = tree.parents.get(pid); up && !seen.has(up); up = tree.parents.get(up)) {
+    if (others.includes(up)) return true;
+    seen.add(up);
+  }
+  return false;
 }
 
 export function findProcessParents(agents: Agent[], tree: ProcessTree): Array<[child: string, parent: string]> {

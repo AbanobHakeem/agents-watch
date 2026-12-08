@@ -1,6 +1,9 @@
 // Claude Code runs this before tools (PreToolUse) and when it is about to ask you
 // something (PermissionRequest). It asks AgentWatch and prints the answer.
 //
+// With the company installed it also runs as a session starts, and in the background as a
+// turn ends (Stop), where it waits for a colleague's message and then wakes Claude.
+//
 // Whatever goes wrong, it prints nothing and exits 0, which leaves Claude's normal
 // behaviour in place. It must never block tools or approve anything on its own.
 
@@ -28,7 +31,11 @@ async function main(): Promise<void> {
   process.stdin.setEncoding('utf8');
   for await (const chunk of process.stdin) input += chunk;
   // Very large file contents are cut; AgentWatch will not offer to approve what it cannot show.
-  const body = JSON.stringify(JSON.parse(input), (_key, v) =>
+  const parsed = JSON.parse(input);
+  const stop = parsed.hook_event_name === 'Stop';
+  // Which Claude is asking, so a one-shot run is never kept waiting.
+  if (stop) parsed.aw_pid = process.ppid;
+  const body = JSON.stringify(parsed, (_key, v) =>
     typeof v === 'string' && v.length > MAX_STRING ? `${v.slice(0, MAX_STRING)}…[cut]` : v,
   );
   const nonce = randomBytes(16).toString('hex');
@@ -58,7 +65,13 @@ async function main(): Promise<void> {
     req.on('error', reject);
     req.end(body);
   });
-  if (reply) process.stdout.write(reply);
+  if (!reply) return;
+  if (!stop) return void process.stdout.write(reply);
+  // Exit code 2 is what wakes Claude; what is written to stderr is what it is told.
+  const { wake } = JSON.parse(reply);
+  if (typeof wake !== 'string') return;
+  process.stderr.write(wake);
+  process.exitCode = 2;
 }
 
 main().catch(() => {});

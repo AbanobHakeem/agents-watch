@@ -15,7 +15,7 @@ export function chartForest(agents, company) {
   const held = new Set();
   for (const role of company?.roles ?? []) {
     const holder = role.holder ? byId.get(role.holder) : undefined;
-    const working = holder && holder.status !== 'finished';
+    const working = holder && holder.status !== 'finished' && !holder.terminalExited;
     if (role.holder) held.add(role.holder);
     const last = role.history?.at(-1)?.agent;
     nodes.set(`role:${role.id}`, {
@@ -58,6 +58,9 @@ export function chartForest(agents, company) {
   return { roots: roots.sort(order), loose: loose.sort(order), nodes };
 }
 
+/** Can this finished session be opened again? */
+export const resumable = (a) => /^(claude|codex):[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(a?.id ?? '') && !!a.cwd;
+
 function nameFor(node) {
   const a = node.agent ?? node.lastHolder;
   return a?.name || a?.title || '';
@@ -72,7 +75,8 @@ export function nodeLabel(node, nameOf) {
 /**
  * Draw the chart into `container`.
  * `ui` gives: avatar(source), stateOf(agent), nameOf(agent), sourceLabel(source), selectedId,
- * onSelect(agentId), onMove(nodeKey, managerKey | null), onDeleteRole(roleId).
+ * onSelect(agentId), onMove(nodeKey, managerKey | null), onDeleteRole(roleId), and where agents can
+ * be started, onHire(roleTitle?), onResume(agentId), onAutoResume(roleId, on).
  */
 export function renderChart(container, forest, ui) {
   const el = (tag, className, text) => {
@@ -100,6 +104,43 @@ export function renderChart(container, forest, ui) {
       e.stopPropagation();
       ui.onMove(dragged, manager);
     });
+  };
+
+  const button = (label, onClick, className = 'pill') => {
+    const b = el('button', className, label);
+    b.type = 'button';
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onClick(b);
+    });
+    return b;
+  };
+
+  /** What you can do about an empty role. */
+  const vacancy = (n) => {
+    const actions = el('div', 'org-actions');
+    if (ui.onHire) actions.append(button('Hire…', () => ui.onHire(n.role.title)));
+    // Only the session that still holds the role: one that left it was told to.
+    if (ui.onResume && n.role.holder && resumable(n.lastHolder)) {
+      actions.append(button('Bring back', () => ui.onResume(n.lastHolder.id)));
+      const on = !!n.role.autoResume;
+      const wake = button(on ? 'Wakes on message ✓' : 'Wake on message', () => ui.onAutoResume(n.role.id, !on));
+      wake.setAttribute('aria-pressed', String(on));
+      wake.title = 'Open the last holder again by itself when a colleague writes to this role';
+      actions.append(wake);
+    }
+    // Two clicks, like Remove, so a role is not lost to a stray click.
+    const remove = button('Remove role', () => {
+      if (remove.dataset.armed) return ui.onDeleteRole(n.role.id);
+      remove.dataset.armed = '1';
+      remove.textContent = 'Sure?';
+      setTimeout(() => {
+        delete remove.dataset.armed;
+        remove.textContent = 'Remove role';
+      }, 3000);
+    }, 'pill quiet-danger');
+    actions.append(remove);
+    return actions;
   };
 
   const card = (n) => {
@@ -143,20 +184,7 @@ export function renderChart(container, forest, ui) {
         }
       });
     } else if (n.role) {
-      // Two clicks, like Remove, so a role is not lost to a stray click.
-      const remove = el('button', 'pill quiet-danger', 'Remove role');
-      remove.type = 'button';
-      remove.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (remove.dataset.armed) return ui.onDeleteRole(n.role.id);
-        remove.dataset.armed = '1';
-        remove.textContent = 'Sure?';
-        setTimeout(() => {
-          delete remove.dataset.armed;
-          remove.textContent = 'Remove role';
-        }, 3000);
-      });
-      c.append(remove);
+      c.append(vacancy(n));
     }
     return c;
   };
@@ -173,7 +201,10 @@ export function renderChart(container, forest, ui) {
   };
 
   const top = el('section', 'org-tree');
-  top.append(el('h2', 'group-head', 'The company'));
+  const head = el('div', 'threads-head');
+  head.append(el('h2', 'group-head', 'The company'));
+  if (ui.onHire) head.append(button('Hire…', () => ui.onHire()));
+  top.append(head);
   if (forest.roots.length) {
     const ul = el('ul', 'org');
     ul.append(...forest.roots.map(branch));

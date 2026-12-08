@@ -24,6 +24,11 @@ const SCREEN_SETTLE_MS = 200;
 /** How long after your last keystroke a colleague's message may be typed. */
 const TYPING_PAUSE_MS = 30_000;
 
+export interface Position {
+  title: string;
+  charter?: string;
+}
+
 export interface StartOptions {
   command: string;
   args?: string[];
@@ -33,6 +38,8 @@ export interface StartOptions {
   role?: string;
   parentId?: string;
   area?: string;
+  /** The company role you hired it into, given to its session as soon as there is one. */
+  position?: Position;
   /** The session this terminal continues, when it reopens one that already exists. */
   agentId?: string;
 }
@@ -177,6 +184,8 @@ export class Terminals {
   private store: Store;
   private spawn: (o: PtyOptions) => Pty;
   private approvals?: Approvals;
+  /** Called once when the session of an agent you hired turns up. */
+  onHired?: (agentId: string, position: Position) => void;
 
   constructor(store: Store, spawn: (o: PtyOptions) => Pty = spawnPty, approvals?: Approvals) {
     this.store = store;
@@ -250,6 +259,12 @@ export class Terminals {
       const { role, parentId, area } = t.options;
       this.store.annotate(id, { terminalId: t.id, ...(role && { role }), ...(parentId && { parentId }), ...(area && { area }) });
       this.store.remove(`term:${t.id}`);
+      const { position } = t.options;
+      if (position) {
+        // Once only: if you then tell it to be something else, that stands.
+        delete t.options.position;
+        this.onHired?.(id, position);
+      }
     }
   }
 

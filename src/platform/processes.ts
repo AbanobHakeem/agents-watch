@@ -43,6 +43,18 @@ export async function listProcesses(): Promise<ProcessInfo[]> {
   }));
 }
 
+/** A `claude -p` run ends with its answer, so it must not be given anything that keeps it waiting. */
+export function isOneShot(command: string): boolean {
+  return /\s(-p|--print)(\s|$)/.test(command) && !/--input-format[ =]stream-json/.test(command);
+}
+
+/** Is this the process of a session that stays open between turns? An unknown one is not. */
+export async function staysOpen(pid: number): Promise<boolean> {
+  const { list } = await si.processes();
+  const found = list.find((p) => p.pid === pid);
+  return !!found && !isOneShot(`${found.command} ${found.params}`);
+}
+
 /** Start time in milliseconds. The library reports local time as "YYYY-MM-DD HH:MM:SS". */
 export function startedMs(proc: Pick<ProcessInfo, 'started'>): number {
   return Date.parse(proc.started.replace(' ', 'T'));

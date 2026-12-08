@@ -106,19 +106,36 @@ The **Chart** view shows the result, live. You can also drag one agent onto anot
 
 - A role stays in the chart when its agent finishes. It shows as vacant until another agent takes it.
 - The chart is kept in `~/.agentwatch/company.json`.
-- `aw company uninstall` takes the tools out again. It uses each tool's own `mcp add` and `mcp remove` commands.
+- `aw company uninstall` takes the tools out again. It uses each tool's own `mcp add` and `mcp remove` commands, and removes the message hooks it added to Claude Code (below).
 - Your agent tool may ask you before a company tool runs, like any other tool.
+
+### Filling a role
+
+- **Hire…** (in the Chart view, or the **Role** field of **+ New agent**) starts a Claude Code or Codex straight into a role, in the folder you pick.
+- A vacant role offers **Bring back**, which reopens the conversation of the agent that held it.
+- **Wake on message** does that by itself when a colleague writes to the empty role. It is off until you switch it on for a role, since it starts an agent, and spends money, without you.
+
+Only you can hire or switch waking on. Agents cannot start other agents.
 
 ### Messages between agents
 
 Tell an agent "ask the CTO whether the invoice API can take a currency field" and it sends the question. The answer comes back to it, and the whole conversation shows under **Conversations** in the Chart view.
 
-How a message arrives depends on how the other agent was started:
+A message reaches the other agent when its turn ends, never in the middle of one. How depends on the agent:
 
 | The other agent | The message |
 |---|---|
-| Started by AgentWatch (**+ New agent**, `aw run` or **Continue here**) | Is typed into it when its turn ends |
-| Started anywhere else, VS Code included | Waits in its inbox. Tell it "check your inbox" |
+| Started by AgentWatch (**+ New agent**, **Hire…**, `aw run` or **Continue here**) | Is typed into it |
+| Claude Code started anywhere else, VS Code included | A hook wakes it, even if it is sitting idle, and it reads its inbox |
+| Codex started anywhere else, and still open | Is handed over with Codex's own `codex queue` |
+| Anything else | Waits in its inbox. Tell it "check your inbox" |
+
+`aw company install` adds two hooks to `~/.claude/settings.json` for this (the previous file is kept beside it):
+
+- One tells a session which role it holds, as it starts or resumes.
+- One waits in the background after each turn, and wakes Claude when mail arrives. It is one small Node process for each open Claude session, and it does nothing while AgentWatch is closed. One-shot `claude -p` runs are left alone. It needs Claude Code 2.1.339 or newer.
+
+The wake-up says only that there is mail, in AgentWatch's own words. What the colleague wrote is read from the inbox, labelled as a colleague's. Claude may ask you before it reads or answers: allow `mcp__agentwatch__inbox` and `mcp__agentwatch__reply` in Claude Code's permissions if you do not want to be asked.
 
 Guardrails:
 

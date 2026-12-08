@@ -134,7 +134,7 @@
 
   <dialog id="new-dialog">
     <form id="new-form">
-      <h2>New agent</h2>
+      <h2 id="new-title">New agent</h2>
       <label>Agent
         <select name="command">
           <option value="claude">Claude Code</option>
@@ -155,6 +155,16 @@
           <input name="cwd" required id="picker-path" spellcheck="false">
         </label>
       </fieldset>
+      <label>Role in the company
+        <input name="role" id="new-role" maxlength="40" list="role-titles" placeholder="None, or for example CTO" autocomplete="off">
+        <datalist id="role-titles"></datalist>
+      </label>
+      <div id="new-hire" hidden>
+        <label>What the role is for
+          <textarea name="charter" id="new-charter" rows="2" maxlength="2000"></textarea>
+        </label>
+        <p class="sub">It starts in this role and reads it with the company tools, so run <code>aw company install</code> once.</p>
+      </div>
       <p id="new-error" class="error" role="alert"></p>
       <div class="actions">
         <button type="submit">Start</button>

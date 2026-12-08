@@ -19,13 +19,14 @@ import { Terminals } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
 import { certificateFor } from './platform/certificate.ts';
 import { hooksInstalled } from './platform/claude-hooks.ts';
+import { codexQueue } from './platform/codex-queue.ts';
 import { choosePhoneAddress } from './platform/network.ts';
 import { agentPaths } from './platform/paths.ts';
-import { agentSourceOf, ProcessScanner } from './platform/processes.ts';
+import { ProcessScanner, agentSourceOf, staysOpen } from './platform/processes.ts';
 import { removeServiceFile, serviceFilePath, writeServiceFile } from './platform/runtime.ts';
 import { openWindow } from './platform/window.ts';
 import { Remembered } from './core/remembered.ts';
-import { startServer, type PhoneOptions } from './server.ts';
+import { startServer, type PhoneOptions, resumeCommand } from './server.ts';
 import { attention } from './core/attention.ts';
 import { PushNotifier, pushRelay } from './platform/push.ts';
 
@@ -44,7 +45,12 @@ const remembered = new Remembered(store, path.join(dataDir, 'agents.json'));
 const terminals = new Terminals(store, undefined, approvals);
 const company = new Company(store, path.join(dataDir, 'company.json'));
 /** The company tools find their caller from the process that started `aw mcp`, or its Codex thread. */
-const identify = (pid: number, thread?: string) => identifyCaller(pid, scanner, store, terminals.list(), thread);
+const identify = (pid: number, thread?: string) => {
+  const caller = identifyCaller(pid, scanner, store, terminals.list(), thread);
+  // A hired agent asks who it is at once: give it its role before answering.
+  if (caller) terminals.adopt(scanner);
+  return caller;
+};
 /** Without SQLite the rest still works, only with nothing shared. */
 let memory: Memory | undefined;
 try {
@@ -52,11 +58,24 @@ try {
 } catch (err) {
   console.log(`Shared memory is off: ${(err as Error).message}\n`);
 }
+/** Reopens a finished session in a terminal of ours, for a role you allowed to be woken. */
+function resume(agentId: string): void {
+  const agent = store.get(agentId);
+  const how = agent && resumeCommand(agent);
+  if (!agent?.cwd || !how || (agent.terminalId && !agent.terminalExited)) return;
+  try {
+    terminals.start({ ...how, cwd: agent.cwd, agentId, cols: 100, rows: 30 });
+  } catch (err) {
+    console.log(`Could not reopen ${agentId}: ${(err as Error).message}`);
+  }
+}
 const bus = new Bus(store, company, {
+  resume,
   context: (message, reader) => (memory ? notesFor(memory, message, store.get(reader)) : ''),
   file: path.join(dataDir, 'threads.json'),
   approvals,
   label: (node) => label(node, store, company),
+  queue: codexQueue(paths.codex.root),
   typist: (agentId) => terminals.typist(agentId, approvals),
 });
 bus.start();
@@ -117,7 +136,7 @@ if (push) {
   approvals.on('change', () => push.changed());
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus, memory });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus, memory, staysOpen });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 

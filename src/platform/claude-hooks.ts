@@ -1,4 +1,5 @@
-// Adds or removes AgentWatch's two hooks in Claude Code's settings. Only `aw hooks` calls this.
+// Adds or removes AgentWatch's hooks in Claude Code's settings. Only `aw hooks` (approvals) and
+// `aw company` (messages) call this, and each touches only its own events.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,10 +10,23 @@ import { agentPaths } from './paths.ts';
 const SCRIPT = import.meta.url.endsWith('.ts') ? '../hook.ts' : '../hook.js';
 export const HOOK_SCRIPT = fileURLToPath(new URL(SCRIPT, import.meta.url));
 
-const ENTRIES = [
+interface Entry {
+  event: string;
+  timeout: number;
+  /** Runs in the background and wakes Claude when it exits with code 2. */
+  asyncRewake?: boolean;
+}
+
+export const APPROVAL_HOOKS: Entry[] = [
   { event: 'PreToolUse', timeout: 10 },
   // This one waits for your answer.
   { event: 'PermissionRequest', timeout: 600 },
+];
+
+export const COMPANY_HOOKS: Entry[] = [
+  { event: 'SessionStart', timeout: 10 },
+  // Waits in the background for a colleague's message, for up to a day.
+  { event: 'Stop', timeout: 86_400, asyncRewake: true },
 ];
 
 export function settingsFile(): string {
@@ -41,8 +55,8 @@ function read(file: string): any {
 }
 
 /** Remove our handlers, keeping everyone else's exactly as they were. */
-function strip(settings: any): void {
-  for (const { event } of ENTRIES) {
+function strip(settings: any, entries: Entry[]): void {
+  for (const { event } of entries) {
     const groups = settings.hooks?.[event];
     if (!Array.isArray(groups)) continue;
     const kept = groups
@@ -54,19 +68,19 @@ function strip(settings: any): void {
   if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
 }
 
-export function hooksInstalled(file = settingsFile()): boolean {
+export function hooksInstalled(file = settingsFile(), entries = APPROVAL_HOOKS): boolean {
   const hooks = read(file).hooks ?? {};
-  return ENTRIES.every(({ event }) => hooks[event]?.some((g: any) => g.hooks?.some(isOurs)));
+  return entries.every(({ event }) => hooks[event]?.some((g: any) => g.hooks?.some(isOurs)));
 }
 
-export function setHooks(install: boolean, file = settingsFile()): void {
+export function setHooks(install: boolean, file = settingsFile(), entries = APPROVAL_HOOKS): void {
   const settings = read(file);
-  strip(settings);
+  strip(settings, entries);
   if (install) {
     settings.hooks ??= {};
-    for (const { event, timeout } of ENTRIES) {
+    for (const { event, ...settingsOfHook } of entries) {
       // "args" runs node directly, with no shell, on every system.
-      const handler = { type: 'command', command: process.execPath, args: [HOOK_SCRIPT], timeout };
+      const handler = { type: 'command', command: process.execPath, args: [HOOK_SCRIPT], ...settingsOfHook };
       (settings.hooks[event] ??= []).push({ matcher: '*', hooks: [handler] });
     }
   }

@@ -93,7 +93,8 @@ export async function companyCall(
       const seconds = question && typeof args.wait_seconds === 'number' ? Math.min(Math.max(args.wait_seconds, 0), MAX_WAIT_S) : 0;
       // Only wait for someone it has reached, or will on its own: an agent AgentWatch can type to.
       const recipient = store.get(bus.recipientOf(message.to) ?? '');
-      const coming = !!message.delivered || (!bus.paused && !message.held && !!recipient?.terminalId && !recipient.terminalExited);
+      const reachable = !!recipient && (bus.willHear(message, recipient.id) || (!!recipient.terminalId && !recipient.terminalExited));
+      const coming = !!message.delivered || (!bus.paused && !message.held && (reachable || bus.isResuming(message.to)));
       if (seconds && coming) {
         const reply = await bus.waitForReply(thread.id, me!.id, seconds * 1000, gone);
         if (reply) return { text: bus.brief(thread, reply, me!.id) };
@@ -155,7 +156,11 @@ export async function companyCall(
     if (message.delivered) return `Sent to ${to} (thread ${thread}).`;
     if (bus!.paused) return `Queued for ${to} (thread ${thread}). Your user has paused messages between agents.`;
     const recipient = bus!.recipientOf(message.to);
+    if (!recipient && bus!.isResuming(message.to)) {
+      return `Queued for ${to} (thread ${thread}). AgentWatch is reopening the agent that held the role; it will be given the message.`;
+    }
     if (!recipient) return `Queued for ${to} (thread ${thread}). Nobody is working there now; it waits until someone is.`;
+    if (bus!.willHear(message, recipient)) return `Queued for ${to} (thread ${thread}). It will be told as soon as its turn ends.`;
     return `Queued for ${to} (thread ${thread}). It will be delivered when that agent's turn ends, or when it reads its inbox. If AgentWatch did not start it, your user may need to tell it to check its inbox.`;
   }
 }

@@ -11,6 +11,8 @@ export interface CodexMeta {
   parentId?: string;
   /** e.g. "codex-tui" or "codex_vscode". */
   originator?: string;
+  /** The Codex that started the session. */
+  cliVersion?: string;
   /** Set for threads Codex spawned itself, e.g. "guardian". */
   subagent?: string;
   startedAt?: string;
@@ -94,6 +96,7 @@ function metaOf(p: any): CodexMeta | undefined {
     cwd: typeof p.cwd === 'string' ? p.cwd : undefined,
     parentId: typeof p.parent_thread_id === 'string' ? p.parent_thread_id : undefined,
     originator: typeof p.originator === 'string' ? p.originator : undefined,
+    cliVersion: typeof p.cli_version === 'string' ? p.cli_version : undefined,
     subagent: sub ? String(typeof sub === 'string' ? sub : (sub.other ?? Object.keys(sub)[0])) : undefined,
     startedAt: typeof p.timestamp === 'string' ? p.timestamp : undefined,
   };

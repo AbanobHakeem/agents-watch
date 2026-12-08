@@ -12,7 +12,7 @@ The one thing every tool has in common is **MCP**. Claude Code, Codex and Antigr
 
 Sending a request is the same for every vendor: the agent calls a tool. **Getting a message to an agent is the hard part, and it differs per vendor.** Most of this plan is about that part.
 
-**Status:** steps C1 to C3 are built: the chart, messages between agents with their guardrails, and shared memory (without work-log digests, which are C8). The rest is not.
+**Status:** steps C1 to C4 are built: the chart, messages between agents with their guardrails, shared memory (without work-log digests, which are C8), delivery to Claude and Codex sessions started anywhere, hiring, and bringing back the holder of a role. The rest is not.
 
 ## What it looks like
 
@@ -93,15 +93,23 @@ From the most to the least direct:
 | Agent | How a message reaches it | Can it interrupt a running turn? |
 |---|---|---|
 | Claude Code in a terminal AgentWatch owns | Typed into the terminal, as today | Queued until the turn ends, or Escape first if urgent |
-| Any Claude Code session, VS Code included | **Hooks.** A `Stop` hook that holds back the end of the turn with "you have a message from the CTO: …", so Claude carries on and answers. `PostToolUse` can add it as context mid-turn. `SessionStart` gives the briefing | Mid-turn, at the next tool call |
-| Finished Claude Code session | `claude -p --resume <id> --output-format stream-json`, or reopen it in an owned terminal | n/a |
+| Any Claude Code session, VS Code included | **Hooks.** A background `Stop` hook (`asyncRewake`) waits for mail and wakes the session, which reads it with `inbox`. `SessionStart` reminds it of its role | No: between turns |
+| Finished Claude Code session | Reopened in an owned terminal, only for a role you let a message wake | n/a |
 | Codex in a terminal AgentWatch owns | Typed into the terminal | Queued until the turn ends |
-| Codex started elsewhere | `codex queue --thread <id> --message … --resume` | No |
-| Finished Codex session | `codex exec resume <id> "…" --json` | n/a |
+| Codex started elsewhere | `codex queue --thread <id> --message …`, while its lock file says the session is open | No |
+| Finished Codex session | Reopened in an owned terminal, only for a role you let a message wake | n/a |
 | Antigravity | No input from outside. Messages wait in its inbox; the company tools tell it "you have N messages" whenever it calls any of them, and the page tells you to nudge it | No |
 | Ollama agent run by AgentWatch | Added to its conversation directly | Yes |
 
-Everything in this table except the Antigravity row is something AgentWatch already does or a documented flag of the tool. The `Stop` hook is the important one: it lets the whole company reach Claude sessions you did not start through AgentWatch.
+The `Stop` hook is the important one: it lets the whole company reach Claude sessions you did not start through AgentWatch.
+
+What was checked against Claude Code 2.1.339 before building it:
+
+- Claude treats what a hook merely relays as data, and refused a colleague's request put straight into a hook's text. So the wake-up carries no message, only "you have mail".
+- A woken session sees the notice marked as not coming from you, so it cannot pass for your word.
+- A one-shot `claude -p` run waits for a background hook before exiting, so those are never watched.
+
+A mid-turn `PostToolUse` delivery was planned and dropped: a colleague should not cut into a task you gave.
 
 ### 5. Shared memory
 
@@ -166,8 +174,8 @@ After C2 and C3, a Claude manager can already talk to a Codex CTO if both were s
 
 ## Risks and open questions
 
-- **Hook behaviour can change.** Holding back a Claude turn with the `Stop` hook is documented, but the exact output format must be checked against the current Claude Code version before C4, as was done for approvals.
-- **`codex queue` is new** and its delivery to a session open in another window is untested. Spike it at the start of C4.
+- **Hook behaviour can change.** Waking a session relies on `asyncRewake`, so the hooks are only added to the Claude Code version they were tested on or newer.
+- **`codex queue` is new.** Checked with Codex 0.174 against a stand-in model, with a session open in another terminal. A session open in an IDE extension is untested.
 - **Antigravity has no way in from outside.** It can call the company, but it can only be messaged when it next calls a company tool or you nudge it. It is the weakest member until it has a command line or an API.
 - **Agents trusting each other too much.** A message from a colleague is still untrusted text. The briefing labels it, and no agent gets another's approvals, but an agent can still be talked into doing something. Approval rules stay the real line of defence.
 - **Cost.** A thread between two top-tier models can get expensive quickly. The cost ceiling per thread is not optional.

@@ -21,6 +21,8 @@ export interface Role {
   charter?: string;
   /** The agent holding it. It may have finished since, which makes the role vacant (see heldNow). */
   holder?: string;
+  /** Reopen the last holder's session when a message arrives for the empty role. Only you set it. */
+  autoResume?: boolean;
   history: Array<{ agent: string; from: string; to?: string }>;
 }
 
@@ -80,8 +82,16 @@ export class Company extends EventEmitter<{ change: [] }> {
 
   /** Is the holder still at work? A role whose holder finished or went away is vacant. */
   heldNow(role: Role): boolean {
-    const holder = role.holder ? this.store.get(role.holder) : undefined;
-    return !!holder && holder.status !== 'finished';
+    return !!role.holder && this.atWork(role.holder);
+  }
+
+  /**
+   * An agent whose terminal of ours has ended is gone, even where its tool still lists the session
+   * (Codex keeps it loaded in a background server after you close or stop it).
+   */
+  atWork(agentId: string): boolean {
+    const agent = this.store.get(agentId);
+    return !!agent && agent.status !== 'finished' && !agent.terminalExited;
   }
 
   nodeOf(agentId: string): Node {
@@ -186,6 +196,16 @@ export class Company extends EventEmitter<{ change: [] }> {
     return role;
   }
 
+  setAutoResume(id: string, on: boolean): boolean {
+    const role = this.roles.get(id);
+    if (!role) return false;
+    if (!!role.autoResume === on) return true;
+    if (on) role.autoResume = true;
+    else delete role.autoResume;
+    this.changed();
+    return true;
+  }
+
   /** Take a role out of the chart. Whoever reported to it reports to nobody. */
   deleteRole(id: string): boolean {
     const role = this.roles.get(id);
@@ -244,6 +264,7 @@ export class Company extends EventEmitter<{ change: [] }> {
         title: cleanTitle(r.title),
         ...(typeof r.charter === 'string' && { charter: r.charter.slice(0, MAX_CHARTER) }),
         ...(typeof r.holder === 'string' && { holder: r.holder }),
+        ...(r.autoResume === true && { autoResume: true }),
         history: Array.isArray(r.history) ? r.history.filter((h) => h && typeof h.agent === 'string').slice(-MAX_HISTORY) : [],
       });
     }

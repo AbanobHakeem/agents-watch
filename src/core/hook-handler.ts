@@ -1,6 +1,8 @@
-// Answers Claude Code's two hooks. An empty answer always means "carry on as you normally would".
+// Answers Claude Code's hooks. An empty answer always means "carry on as you normally would".
 
 import type { Approvals } from './approvals.ts';
+import type { Bus } from './bus.ts';
+import { roleNode, type Company } from './company.ts';
 import { evaluate, isShell, type Rule } from './rules.ts';
 import type { Store } from './store.ts';
 
@@ -17,6 +19,32 @@ export interface HookContext {
   rules: () => Rule[];
   /** Is anyone looking at the page? If not, there is no point making Claude wait. */
   watching: () => boolean;
+  /** For the company's hooks: Stop, which waits for mail, and SessionStart. */
+  bus?: Bus;
+  company?: Company;
+  staysOpen?: (pid: number) => Promise<boolean>;
+}
+
+/**
+ * What wakes a session. It is AgentWatch speaking for your user, so it carries nothing a colleague
+ * wrote: that is read from the inbox, labelled as a colleague's.
+ */
+export const MAIL_NOTICE =
+  'AgentWatch, which your user set up so their agents can reach each other: a colleague has sent you a message. Read it with the agentwatch inbox tool, and answer with its reply tool if it asks something.';
+
+/** Told again as a session starts, resumes or is compacted, so a role is not forgotten. */
+function roleReminder(session: string, company: Company): object | undefined {
+  const role = company.roleOf(`claude:${session}`);
+  if (!role) return undefined;
+  const manager = company.managerOf(roleNode(role.id));
+  const boss = manager?.startsWith('role:') ? company.role(manager.slice('role:'.length))?.title : undefined;
+  const text = [
+    `AgentWatch: in your user's company of agents you hold the role "${role.title}".`,
+    role.charter && `What the role is for: ${role.charter}`,
+    boss && `You report to the ${boss}.`,
+    'Call the agentwatch whoami tool for what the role knows.',
+  ];
+  return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text.filter(Boolean).join('\n') } };
 }
 
 export function describeRequest(tool: string, input: Record<string, unknown>) {
@@ -47,7 +75,14 @@ const decided = (behavior: 'allow' | 'deny') => ({
 /** `gone` fires when Claude stops waiting for the hook. */
 export async function handleHook(input: any, ctx: HookContext, gone: AbortSignal): Promise<object | undefined> {
   const { hook_event_name: event, tool_name: tool, session_id: session, agent_id: subagent } = input ?? {};
-  if (typeof tool !== 'string' || typeof session !== 'string') return undefined;
+  if (typeof session !== 'string') return undefined;
+  if (event === 'SessionStart') return ctx.company && roleReminder(session, ctx.company);
+  if (event === 'Stop') {
+    // This hook runs in the background, and Claude is woken if it answers.
+    if (subagent || !ctx.bus || !(await ctx.staysOpen?.(Number(input.aw_pid)))) return undefined;
+    return (await ctx.bus.listen(`claude:${session}`, gone)) ? { wake: MAIL_NOTICE } : undefined;
+  }
+  if (typeof tool !== 'string') return undefined;
   const toolInput = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {};
   const ruled = evaluate(ctx.rules(), tool, toolInput);
   const action = tool === PLAN_TOOL && ruled === 'allow' ? undefined : ruled;
