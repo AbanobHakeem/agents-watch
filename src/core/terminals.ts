@@ -40,6 +40,8 @@ export interface StartOptions {
   area?: string;
   /** The company role you hired it into, given to its session as soon as there is one. */
   position?: Position;
+  /** It is being started for a company role, so it is given the company tools. */
+  company?: boolean;
   /** The session this terminal continues, when it reopens one that already exists. */
   agentId?: string;
 }
@@ -201,11 +203,15 @@ export class Terminals {
     return [...this.all.values()];
   }
 
+  /** Command-line settings that give an agent the company tools. */
+  companyArgs?: (command: string) => string[];
+
   start(options: StartOptions): Terminal {
     if (!path.isAbsolute(options.cwd) || !fs.statSync(options.cwd, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error(`not a folder: ${options.cwd}`);
     }
-    const terminal = new Terminal(options, this.spawn);
+    const tools = options.position || options.company ? (this.companyArgs?.(options.command) ?? []) : [];
+    const terminal = new Terminal(tools.length ? { ...options, args: [...tools, ...(options.args ?? [])] } : options, this.spawn);
     this.all.set(terminal.id, terminal);
     if (options.agentId && this.store.get(options.agentId)) {
       // Reopening a session: it keeps its row, which now has a terminal.

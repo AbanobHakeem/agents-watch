@@ -400,6 +400,7 @@ function drawChart(shown) {
     }),
   });
   renderThreads(chartEl, conversations, {
+    onOpen: (id) => select(id),
     // A role is called by its title; an agent by its name.
     name: (key) => {
       const role = forest.nodes.get(key)?.role;

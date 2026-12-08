@@ -3,6 +3,8 @@
 // `aw company` calls this.
 
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // TypeScript in a source checkout, compiled JavaScript in an installed package.
@@ -37,6 +39,25 @@ export const TOOLS: Tool[] = [
     get: ['mcp', 'get', MCP_NAME],
   },
 ];
+
+/**
+ * What to add to the command of an agent AgentWatch starts for a role, so it has the company tools
+ * even where `aw company install` was never run.
+ */
+export function companyArgs(command: string, dir: string, platform = process.platform): string[] {
+  if (command === 'claude') {
+    // A file, not text on the command line, so no shell's quoting can spoil it.
+    const file = path.join(dir, 'mcp.json');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { [MCP_NAME]: { command: process.execPath, args: [MCP_SCRIPT] } } }), { mode: 0o600 });
+    // Joined with "=", or it would take the words that follow as more files.
+    return [`--mcp-config=${file}`];
+  }
+  // Codex takes TOML values, whose quotes Windows' command launcher would mangle.
+  if (command !== 'codex' || platform === 'win32') return [];
+  const set = (key: string, value: unknown) => ['-c', `mcp_servers.${MCP_NAME}.${key}=${JSON.stringify(value)}`];
+  return [...set('command', process.execPath), ...set('args', [MCP_SCRIPT])];
+}
 
 /**
  * The message hooks run in the background and wake Claude. A Claude Code that does not know how

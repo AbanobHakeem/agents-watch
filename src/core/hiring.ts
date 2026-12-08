@@ -59,8 +59,13 @@ export class Hiring {
           canApprove: true,
           canDeny: true,
         },
-        // Checked again: things may have changed while it waited for you.
-        (decision) => void (decision === 'allow' && this.go(callerId, this.check(callerId, args)).catch(() => {})),
+        (decision) => {
+          if (decision !== 'allow') return;
+          // Checked again: things may have changed while it waited for you. If it cannot be done
+          // now, the agent is told so the next time it tries.
+          const late = async () => this.go(callerId, this.check(callerId, args));
+          void late().catch((err) => console.log(`Could not hire ${request.title}: ${(err as Error).message}`));
+        },
       );
       return { text: "Not hired yet. You are acting on a colleague's message, so your user has been asked to approve it on the AgentWatch page." };
     } catch (err) {

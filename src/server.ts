@@ -564,7 +564,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
       }
       try {
-        const terminal = terminals.start({ ...how, cwd: agent.cwd, agentId: agent.id, cols: 100, rows: 30 });
+        const company = !!opts.company?.roleOf(agent.id);
+        const terminal = terminals.start({ ...how, cwd: agent.cwd, agentId: agent.id, company, cols: 100, rows: 30 });
         return send(res, 201, describe(terminal));
       } catch (err) {
         return send(res, 400, { error: `could not continue it: ${(err as Error).message}` });

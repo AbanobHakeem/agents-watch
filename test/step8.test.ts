@@ -14,6 +14,8 @@ import { Hiring, type HireKind } from '../src/core/hiring.ts';
 import { Memory } from '../src/core/memory.ts';
 import { Store } from '../src/core/store.ts';
 import { emptyTokens, type Agent, type AgentEvent } from '../src/core/types.ts';
+import { Terminals } from '../src/core/terminals.ts';
+import { companyArgs } from '../src/platform/company-mcp.ts';
 import { claudeArgs } from '../src/platform/summarize.ts';
 import { startServer } from '../src/server.ts';
 
@@ -97,6 +99,13 @@ test('while acting on a colleague, hiring waits for you', async (t) => {
   s.bus.readInbox(BOSS);
   assert.match((await s.call('hire', { role: 'Tester', with: 'claude' })).text, /Not hired yet/);
   assert.equal(s.started.length, 0);
+  s.approvals.decide(s.approvals.list()[0]!.id, 'allow');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(s.started.length, 1);
+
+  // Allowed after things have changed: nothing is started, and nothing breaks.
+  await s.call('hire', { role: 'Writer', with: 'claude' });
+  s.company.setMayHire('manager', false);
   s.approvals.decide(s.approvals.list()[0]!.id, 'allow');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(s.started.length, 1);
@@ -209,4 +218,29 @@ test('only the page chooses who writes the log, or lets a role hire', async (t) 
   s.memory.log({ agent: DEV, who: 'x', text: 'one' });
   assert.equal(await post(`/api/memory/log/${s.memory.workLog()[0]!.id}/delete`, {}), 200);
   assert.equal(await post('/api/memory/log/clear', {}), 200);
+});
+
+test('an agent started for a role is given the company tools on its command line', async (t) => {
+  const dir = folder(t);
+  const claude = companyArgs('claude', dir, 'linux');
+  assert.deepEqual(claude, [`--mcp-config=${path.join(dir, 'mcp.json')}`]);
+  const config = JSON.parse(fs.readFileSync(path.join(dir, 'mcp.json'), 'utf8'));
+  assert.match(config.mcpServers.agentwatch.args[0], /mcp\.ts$/);
+  const codex = companyArgs('codex', dir, 'linux');
+  assert.equal(codex.length, 4);
+  assert.match(codex[3]!, /^mcp_servers\.agentwatch\.args=\[".*mcp\.ts"\]$/);
+  assert.deepEqual(companyArgs('codex', dir, 'win32'), []);
+  assert.deepEqual(companyArgs('bash', dir, 'linux'), []);
+
+  const spawned: string[][] = [];
+  const terminals = new Terminals(new Store(), (options: { args?: string[] }) => {
+    spawned.push(options.args ?? []);
+    return { pid: 1, onData: () => {}, onExit: () => {}, write: () => {}, resize: () => {}, kill: () => {} } as any;
+  });
+  t.after(() => terminals.stopAll());
+  terminals.companyArgs = () => ['--with-company'];
+  terminals.start({ command: 'claude', cwd: dir });
+  terminals.start({ command: 'claude', cwd: dir, args: ['hello'], position: { title: 'Tester' } });
+  terminals.start({ command: 'claude', cwd: dir, company: true });
+  assert.deepEqual(spawned, [[], ['--with-company', 'hello'], ['--with-company']]);
 });

@@ -27,6 +27,7 @@ import { antigravityStatus } from './platform/antigravity-config.ts';
 import { certificateFor } from './platform/certificate.ts';
 import { hooksInstalled } from './platform/claude-hooks.ts';
 import { codexQueue } from './platform/codex-queue.ts';
+import { companyArgs } from './platform/company-mcp.ts';
 import { choosePhoneAddress } from './platform/network.ts';
 import { agentPaths } from './platform/paths.ts';
 import { ProcessScanner, agentSourceOf, staysOpen } from './platform/processes.ts';
@@ -53,6 +54,7 @@ const tasks = new Tasks(store, path.join(dataDir, 'tasks.json'));
 const remembered = new Remembered(store, path.join(dataDir, 'agents.json'));
 const terminals = new Terminals(store, undefined, approvals);
 const company = new Company(store, path.join(dataDir, 'company.json'));
+terminals.companyArgs = (command) => companyArgs(command, dataDir);
 /** The company tools find their caller from the process that started `aw mcp`, or its Codex thread. */
 const identify = async (pid: number, thread?: string, call?: { name: string; args: unknown }) => {
   let caller = identifyCaller(pid, scanner, store, terminals.list(), thread);
@@ -75,7 +77,7 @@ function resume(agentId: string): boolean {
   const how = agent && resumeCommand(agent);
   if (!agent?.cwd || !how || (agent.terminalId && !agent.terminalExited)) return false;
   try {
-    terminals.start({ ...how, cwd: agent.cwd, agentId, cols: 100, rows: 30 });
+    terminals.start({ ...how, cwd: agent.cwd, agentId, company: true, cols: 100, rows: 30 });
   } catch (err) {
     console.log(`Could not reopen ${agentId}: ${(err as Error).message}`);
   }

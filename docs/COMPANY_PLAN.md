@@ -62,9 +62,9 @@ Each agent gets the company tools through a small stdio MCP program, `aw mcp`, t
 
 | Tool | How it gets `aw mcp` |
 |---|---|
-| Claude Code started by AgentWatch | `--mcp-config` on the command line |
+| Claude Code started by AgentWatch for a role | `--mcp-config` on the command line |
 | Any other Claude Code session | One user-level MCP entry, installed like the hooks (`aw company install`) |
-| Codex | `-c mcp_servers.company...` when AgentWatch starts it; a `~/.codex/config.toml` entry otherwise |
+| Codex | `-c mcp_servers.agentwatch…` when AgentWatch starts it for a role (not on Windows); a `~/.codex/config.toml` entry otherwise |
 | Antigravity | An entry in `~/.gemini/config/mcp_config.json`. Its conversations have no process of their own, but each call is written into the conversation's transcript with its arguments, which identifies the caller |
 | Ollama | Not needed: AgentWatch runs the agent and the tools are built in (see below) |
 
@@ -145,7 +145,7 @@ The existing local-model proxy stays for other harnesses that talk to Ollama.
 - **Rate limits** per agent, so one agent cannot flood another.
 - **Who may talk to whom** is the chart once agents are talking among themselves (see above), and only you can change the chart: a change asked for by a colleague waits for your approval.
 - **Pause the company**: one switch that holds all delivery between agents, while you can still talk to each agent directly.
-- **Everything is visible.** Every message between agents shows on the page and on the phone, and you can step into any thread.
+- **Everything is visible.** Every message between agents shows on the page and on the phone, and you can step into any thread by opening either agent from it.
 - **Cross-project actions.** An agent in one project can ask about another, but never gets tools that act in another project's folder.
 - **Hiring.** Only you can start agents, unless you let the agent in a role hire. Then it can start a few, in its own folder, into roles that report to it, and they cannot hire.
 

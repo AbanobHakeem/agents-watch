@@ -115,6 +115,8 @@ The **Chart** view shows the result, live. You can also drag one agent onto anot
 - A vacant role offers **Bring back**, which reopens the conversation of the agent that held it.
 - **Wake on message** does that by itself when a colleague writes to the empty role. It is off until you switch it on for a role, since it starts an agent, and spends money, without you.
 
+An agent started for a role is given the company tools on its command line (Codex on Windows aside, which needs `aw company install`).
+
 Only you can switch waking on. Agents cannot start other agents unless you let them:
 
 ### Letting a manager hire

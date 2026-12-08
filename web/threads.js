@@ -23,8 +23,8 @@ export function newestFirst(threads) {
 
 /**
  * Draw the section at the end of `container`.
- * `ui` gives: name(nodeKey), recipient(nodeKey) -> agent or undefined, time(iso), and onPause(paused),
- * left out where pausing is not offered.
+ * `ui` gives: name(nodeKey), recipient(nodeKey) -> agent or undefined, time(iso), onOpen(agentId), and
+ * onPause(paused), left out where pausing is not offered.
  */
 export function renderThreads(container, { paused, threads, listening = [], antigravity = false }, ui) {
   const el = (tag, className, text) => {
@@ -61,6 +61,18 @@ export function renderThreads(container, { paused, threads, listening = [], anti
     const title = el('h3', '', `${ui.name(first.from)} and ${ui.name(first.to)}`);
     title.append(el('span', 'count', facts.join(' · ')));
     card.append(title);
+    // To step in, open either side and say what you think: it counts as your word.
+    const sides = [first.from, first.to].map((key) => ({ key, agent: ui.recipient(key) })).filter((s) => s.agent);
+    if (sides.length) {
+      const open = el('div', 'memory-actions');
+      for (const { key, agent } of sides) {
+        const b = el('button', 'pill', `Open ${ui.name(key)}`);
+        b.type = 'button';
+        b.addEventListener('click', () => ui.onOpen(agent.id));
+        open.append(b);
+      }
+      card.append(open);
+    }
     if (thread.messages.length > SHOWN_MESSAGES) {
       card.append(el('p', 'sub', `${thread.messages.length - SHOWN_MESSAGES} earlier messages not shown`));
     }
