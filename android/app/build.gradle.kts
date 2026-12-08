@@ -22,7 +22,7 @@ android {
         targetSdk = 36
         // Release builds take these from the version tag; each must be higher than the last.
         versionCode = System.getenv("AW_VERSION_CODE")?.toInt() ?: 1
-        versionName = System.getenv("AW_VERSION") ?: "0.1.1"
+        versionName = System.getenv("AW_VERSION") ?: "0.1.2"
     }
 
     signingConfigs {

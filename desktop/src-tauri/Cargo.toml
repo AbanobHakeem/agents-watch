@@ -1,6 +1,6 @@
 [package]
 name = "agentwatch-desktop"
-version = "0.1.1"
+version = "0.1.2"
 description = "AgentWatch: one live view of every AI agent you run"
 license = "MIT"
 edition = "2021"
