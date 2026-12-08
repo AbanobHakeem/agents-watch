@@ -254,6 +254,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       if (url.pathname === '/api/agents') return send(res, 200, store.list());
 
+      // For the desktop app's tray: how many agents need you right now.
+      if (url.pathname === '/api/attention') {
+        const waiting = new Set(approvals.list().map((r) => r.agentId));
+        for (const a of store.list()) if (a.blocked) waiting.add(a.id);
+        const turn = store.list().filter((a) => a.status === 'waiting' && !waiting.has(a.id)).length;
+        return send(res, 200, { needsYou: waiting.size, yourTurn: turn });
+      }
+
       // For picking where a new agent starts. Phones cannot start agents, so they never see this.
       if (url.pathname === '/api/folders') {
         if (fromPhone) return send(res, 403, { error: 'not from a phone' });

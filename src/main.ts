@@ -88,10 +88,32 @@ const server = await startServer({ store, port, terminals, stopExternal, approva
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
-console.log(`AgentWatch is running. Open this link (it contains your access token):\n\n  ${server.url}#token=${server.token}\n`);
+// The desktop app opens its window with a one-time link instead, and copies this output to its own log.
+if (!process.argv.includes('--desktop')) {
+  console.log(`AgentWatch is running. Open this link (it contains your access token):\n\n  ${server.url}#token=${server.token}\n`);
+}
 
 // `aw app` starts it this way: straight into its own window.
 if (process.argv.includes('--app')) console.log(`Opened a window ${openWindow(server.windowLink())}.\n`);
+
+// The desktop app starts the service as its child and asks for its window over this private pipe:
+// it writes "window", and gets back a one-time link, never the token itself.
+if (process.argv.includes('--desktop')) {
+  console.log(`AW_WINDOW ${server.windowLink()}`);
+  console.log(`AW_SERVICE ${JSON.stringify({ url: server.url, adminToken: server.adminToken })}`);
+  let pending = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk: string) => {
+    pending += chunk;
+    for (let at = pending.indexOf('\n'); at !== -1; at = pending.indexOf('\n')) {
+      const line = pending.slice(0, at).trim();
+      pending = pending.slice(at + 1);
+      if (line === 'window') console.log(`AW_WINDOW ${server.windowLink()}`);
+    }
+  });
+  // The app going away, however it goes, ends the service and the agents it started.
+  process.stdin.on('end', () => void shutdown());
+}
 
 if (server.phoneUrl) {
   console.log(`Phone access: on at ${server.phoneUrl}. Pair a phone with the "Phone" button on the page.\n`);
