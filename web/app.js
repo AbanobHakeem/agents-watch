@@ -7,6 +7,7 @@ import { setUpPhoneDialog } from './phone.js';
 import { nameOf, stateOf } from './state.js';
 import { openTerminal } from './terminal.js';
 import { buildTree } from './tree.js';
+import { chartForest, isMember, nodeLabel, renderChart } from './chart.js';
 import { createWorld } from './world.js';
 import { matchCommands, slashQuery } from './complete.js';
 import { play, setSoundsOn, soundForChange, soundsOn, unlockSounds } from './sounds.js';
@@ -43,13 +44,20 @@ let openWhenSeen;
 let approvals = [];
 let tasks = new Map();
 let tasksSeen = false;
+/** Roles and reporting lines. */
+let company = { roles: [], reportsTo: {} };
+/** Set while a card is being dragged in the chart, so redrawing does not drop it. */
+let draggingInChart = false;
+let chartError = '';
+let chartErrorTimer;
 let groupBy = localStorage.getItem(GROUP_KEY) === 'task' ? 'task' : 'repo';
 const listEl = document.getElementById('agents');
 const worldEl = document.getElementById('world');
-const LAYOUTS = ['world', 'watch', 'cards'];
+const LAYOUTS = ['world', 'watch', 'cards', 'chart'];
 let layout = LAYOUTS.includes(localStorage.getItem(LAYOUT_KEY)) ? localStorage.getItem(LAYOUT_KEY) : 'world';
 /** World and Watch are the same office in different dress. */
-const inOffice = () => layout !== 'cards';
+const inOffice = () => layout === 'world' || layout === 'watch';
+const chartEl = document.getElementById('chart');
 const world = createWorld(worldEl, {
   onSelect: (id) => select(id),
   sourceLabel: (source) => SOURCE_LABEL[source] ?? source,
@@ -313,10 +321,12 @@ function render() {
   const focused = document.activeElement;
   listEl.hidden = layout !== 'cards';
   worldEl.hidden = !inOffice();
+  chartEl.hidden = layout !== 'chart';
   worldEl.dataset.skin = layout;
   // In the office everyone is shown: collapsing is for the cards.
   if (inOffice()) world.render(buildTree(shown, new Set(), groupBy), { selectedId, unread });
-  else arrange(listEl, groups.map(groupSection));
+  else if (layout === 'cards') arrange(listEl, groups.map(groupSection));
+  else if (!draggingInChart) drawChart(shown);
   if (focused?.isConnected && listEl.contains(focused) && focused !== document.activeElement) focused.focus();
   for (const map of [nodes, cardEls]) for (const [id] of map) if (!agents.has(id)) map.delete(id);
   for (const [key, section] of groupEls) if (!section.isConnected) groupEls.delete(key);
@@ -324,6 +334,129 @@ function render() {
   renderDetailHead();
   soundChanges(shown);
 }
+
+function drawChart(shown) {
+  const focusedNode = chartEl.contains(document.activeElement) ? document.activeElement.dataset.node : undefined;
+  renderChart(chartEl, chartForest(shown, company), {
+    avatar,
+    stateOf: (a) => stateOf(a),
+    nameOf,
+    sourceLabel: (source) => SOURCE_LABEL[source] ?? source,
+    selectedId,
+    onSelect: (id) => select(id),
+    onMove: (node, manager) => void changeChart('/api/company/manager', { node, manager }),
+    onDeleteRole: (id) => void changeChart(`/api/company/roles/${encodeURIComponent(id)}/delete`, {}),
+  });
+  if (chartError) chartEl.prepend(el('p', 'error', chartError));
+  if (focusedNode) chartEl.querySelector(`[data-node="${CSS.escape(focusedNode)}"]`)?.focus();
+}
+
+async function changeChart(path, body) {
+  try {
+    await post(path, body);
+    chartError = '';
+  } catch (err) {
+    chartError = `Could not change the chart: ${err.message}`;
+    clearTimeout(chartErrorTimer);
+    chartErrorTimer = setTimeout(() => {
+      chartError = '';
+      render();
+    }, 6000);
+  }
+  render();
+}
+chartEl.addEventListener('dragstart', () => (draggingInChart = true));
+chartEl.addEventListener('dragend', () => {
+  draggingInChart = false;
+  render();
+});
+
+/** The chart node of an agent: its role when it holds one, else itself. */
+const nodeOfAgent = (id) => {
+  const role = company.roles.find((r) => r.holder === id);
+  return role ? `role:${role.id}` : `agent:${id}`;
+};
+
+// Role and manager, under the agent's name. Changing them is for the computer, not the phone.
+const orgLine = document.getElementById('org-line');
+const orgRole = document.getElementById('org-role');
+const orgRoleEdit = document.getElementById('org-role-edit');
+const orgManager = document.getElementById('org-manager');
+let editingRole = false;
+
+function renderOrgLine(a) {
+  const member = isMember(a) && !a.id.startsWith('term:');
+  orgLine.hidden = onPhone || !member;
+  if (orgLine.hidden) return;
+  const role = company.roles.find((r) => r.holder === a.id);
+  if (!editingRole) {
+    setText(orgRole, role ? role.title : 'none');
+    orgRole.title = role?.charter ?? '';
+    setText(orgRoleEdit, role ? 'Change' : 'Set role');
+  }
+  if (document.activeElement === orgManager) return; // rebuilding would close the open list
+  const forest = chartForest([...agents.values()], company);
+  const mine = nodeOfAgent(a.id);
+  // Not itself, and not anyone below it, which would make a loop.
+  const below = new Set([mine]);
+  const walk = (n) => n.children.forEach((c) => (below.add(c.key), walk(c)));
+  const own = forest.nodes.get(mine);
+  if (own) walk(own);
+  const choices = [...forest.nodes.values()].filter((n) => !below.has(n.key));
+  const current = company.reportsTo[mine] ?? '';
+  orgManager.replaceChildren(
+    new Option('Nobody', '', false, !current),
+    ...choices.map((n) => new Option(nodeLabel(n, nameOf), n.key, false, n.key === current)),
+  );
+}
+
+orgManager.addEventListener('change', async () => {
+  const a = agents.get(selectedId);
+  if (!a) return;
+  try {
+    await post('/api/company/manager', { node: nodeOfAgent(a.id), manager: orgManager.value || null });
+  } catch (err) {
+    hintEl.dataset.error = `Could not change who it reports to: ${err.message}`;
+    renderDetailHead();
+  }
+});
+
+orgRoleEdit.addEventListener('click', () => {
+  const a = agents.get(selectedId);
+  if (!a || editingRole) return;
+  editingRole = true;
+  const id = a.id;
+  const before = company.roles.find((r) => r.holder === id)?.title ?? '';
+  const input = el('input');
+  input.id = 'org-role-input';
+  input.value = before;
+  input.placeholder = 'e.g. CTO';
+  input.maxLength = 40;
+  input.setAttribute('aria-label', 'Role for this agent; empty for none');
+  orgRole.replaceChildren(input);
+  orgRoleEdit.hidden = true;
+  input.focus();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    editingRole = false;
+    orgRoleEdit.hidden = false;
+    if (save && input.value.trim() !== before) {
+      try {
+        await post('/api/company/role', { agent: id, title: input.value });
+      } catch (err) {
+        hintEl.dataset.error = `Could not set the role: ${err.message}`;
+      }
+    }
+    if (id === selectedId) renderDetailHead();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); void finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); void finish(false); }
+  });
+  input.addEventListener('blur', () => void finish(true));
+});
 
 // Sound effects follow what changed since the last look. The first look after connecting is silent.
 const heard = new Map();
@@ -440,6 +573,7 @@ function renderDetailHead() {
   ]
     .filter(Boolean)
     .join(' · ');
+  renderOrgLine(a);
   renderControls(a);
 }
 
@@ -1274,6 +1408,10 @@ function connect() {
     const line = document.getElementById('models');
     line.hidden = !models.length;
     line.textContent = `Local models loaded: ${models.join(', ')}`;
+  });
+  source.addEventListener('company', (e) => {
+    company = JSON.parse(e.data);
+    render();
   });
   source.addEventListener('tasks', (e) => {
     const { tasks: next, week } = JSON.parse(e.data);

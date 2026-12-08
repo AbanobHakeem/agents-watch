@@ -19,6 +19,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
 import { Approvals } from './core/approvals.ts';
+import { ChartError, type Company } from './core/company.ts';
+import { callTool } from './core/company-calls.ts';
 import type { Devices } from './core/devices.ts';
 import { handleHook } from './core/hook-handler.ts';
 import { STAGES, type Stage } from './core/roles.ts';
@@ -37,6 +39,9 @@ const WEB_DIR = new URL('../web/', import.meta.url);
 const packages = createRequire(import.meta.url);
 const vendor = (name: string, file: string) =>
   pathToFileURL(path.join(path.dirname(packages.resolve(`${name}/package.json`)), file)).href;
+/** How long a company call waits for a session that has only just started to be noticed. */
+const IDENTIFY_WAIT_MS = 8_000;
+const IDENTIFY_EVERY_MS = 250;
 /** Agents the page offers under "New agent". */
 const PRESETS = ['claude', 'codex'];
 const MAX_BODY = 64 * 1024;
@@ -53,6 +58,7 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/sounds.js': { file: 'sounds.js', type: 'text/javascript; charset=utf-8' },
   '/complete.js': { file: 'complete.js', type: 'text/javascript; charset=utf-8' },
   '/tree.js': { file: 'tree.js', type: 'text/javascript; charset=utf-8' },
+  '/chart.js': { file: 'chart.js', type: 'text/javascript; charset=utf-8' },
   '/notify.js': { file: 'notify.js', type: 'text/javascript; charset=utf-8' },
   '/phone.js': { file: 'phone.js', type: 'text/javascript; charset=utf-8' },
   '/terminal.js': { file: 'terminal.js', type: 'text/javascript; charset=utf-8' },
@@ -63,7 +69,7 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
 };
 
 /** What a paired phone may do. Everything else is refused, whatever is added later. */
-const PHONE_GET = /^\/api\/(stream|attention|agents|agents\/[^/]+\/(events|plan))$/;
+const PHONE_GET = /^\/api\/(stream|attention|company|agents|agents\/[^/]+\/(events|plan))$/;
 const PHONE_POST = /^\/api\/(push|approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop|name|remove)|tasks)$/;
 
 export interface PhoneOptions {
@@ -105,6 +111,10 @@ export interface ServerOptions {
   remembered?: Remembered;
   /** Show the page in its own window, at a link that works once. */
   openWindow?: (link: string) => void;
+  /** Roles and reporting lines. Without it there is no company. */
+  company?: Company;
+  /** Which agent a call to the company tools came from. */
+  identify?: (pid: number, thread?: string) => string | undefined;
 }
 
 export interface RunningServer {
@@ -264,6 +274,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
 
       if (url.pathname === '/api/agents') return send(res, 200, store.list());
+      if (url.pathname === '/api/company') return send(res, 200, opts.company?.snapshot() ?? { roles: [], reportsTo: {} });
 
       // For the desktop app's tray and the phone app's notifications: how many agents need you right now.
       if (url.pathname === '/api/attention') {
@@ -408,6 +419,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       );
       return send(res, 200, { link, expiresAt, rows });
     }
+
+    if (pathname.startsWith('/api/company/')) return company(res, pathname, body, admin);
 
     const answered = pathname.match(/^\/api\/approvals\/([0-9a-f]+)$/);
     if (answered) {
@@ -556,6 +569,61 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return send(res, 200, {});
   }
 
+  /**
+   * The company. Agents reach it through `aw mcp`, which holds the token on disk; changing the
+   * chart from the page needs the page's token, like approvals do.
+   */
+  async function company(res: http.ServerResponse, pathname: string, body: Record<string, unknown>, admin: boolean) {
+    const chart = opts.company;
+    if (!chart) return send(res, 404, { error: 'not found' });
+    const text = (key: string) => (typeof body[key] === 'string' ? (body[key] as string) : undefined);
+
+    if (pathname === '/api/company/call') {
+      if (!admin) return send(res, 403, { error: 'only for agents, through aw mcp' });
+      const name = text('name');
+      const pid = body.pid;
+      if (!name || !Number.isInteger(pid)) return send(res, 400, { error: 'name and pid are required' });
+      const args = body.arguments && typeof body.arguments === 'object' ? (body.arguments as Record<string, unknown>) : {};
+      const thread = text('thread');
+      let caller = opts.identify?.(pid as number, thread);
+      // A new session's first call can arrive before its tool has written the file we read.
+      for (let waited = 0; !caller && waited < IDENTIFY_WAIT_MS && !res.destroyed; waited += IDENTIFY_EVERY_MS) {
+        await new Promise((resolve) => setTimeout(resolve, IDENTIFY_EVERY_MS));
+        caller = opts.identify?.(pid as number, thread);
+      }
+      return send(res, 200, callTool(name, args, caller, store, chart));
+    }
+
+    if (admin) return send(res, 403, { error: 'change the chart from the AgentWatch page' });
+    try {
+      if (pathname === '/api/company/manager') {
+        const node = text('node');
+        const manager = body.manager === null ? undefined : text('manager');
+        if (!node || (manager === undefined && body.manager !== null)) return send(res, 400, { error: 'node and manager are required' });
+        chart.setManager(node, manager);
+        return send(res, 200, {});
+      }
+      if (pathname === '/api/company/role') {
+        const agent = text('agent');
+        const title = text('title');
+        if (!agent || title === undefined) return send(res, 400, { error: 'agent and title are required' });
+        if (!title.trim()) chart.leaveRole(agent);
+        // You are the one asking, so a role another agent holds is handed over.
+        else chart.takeRole(agent, title, text('charter'), { takeOver: true });
+        return send(res, 200, {});
+      }
+      const deleting = pathname.match(/^\/api\/company\/roles\/([^/]+)\/delete$/);
+      if (deleting) {
+        if (!chart.deleteRole(decodeURIComponent(deleting[1]!))) return send(res, 404, { error: 'no such role' });
+        return send(res, 200, {});
+      }
+    } catch (err) {
+      if (err instanceof ChartError) return send(res, 409, { error: err.message });
+      throw err;
+    }
+    return send(res, 404, { error: 'not found' });
+  }
+
   /** Replay what the terminal has shown, then follow it. */
   function follow(req: http.IncomingMessage, res: http.ServerResponse, terminal: Terminal) {
     res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
@@ -592,6 +660,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     write('snapshot', store.list());
     write('approvals', approvals.list());
     write('models', store.models);
+    const onCompany = () => write('company', opts.company!.snapshot());
+    if (opts.company) {
+      onCompany();
+      opts.company.on('change', onCompany);
+    }
     const onModels = (m: string[]) => write('models', m);
     const onTasks = () => write('tasks', { tasks: opts.tasks?.list() ?? [], week: opts.tasks?.week() });
     onTasks();
@@ -616,6 +689,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       store.off('removed', onRemoved);
       store.off('event', onEvent);
       store.off('models', onModels);
+      opts.company?.off('change', onCompany);
       opts.tasks?.off('change', onTasks);
       approvals.off('change', onApprovals);
       // With no page open, hand Claude's questions back to Claude.

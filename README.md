@@ -88,6 +88,29 @@ Codex sessions count as alive while any Codex process is running, and are listed
 
 Typing `/` in the message box lists the agent's slash commands, like its own prompt does: the well-known built-in ones, plus your own and the project's commands and skills (for Claude Code from `.claude/commands` and `.claude/skills`, for Codex from `~/.codex/prompts`). Arrow keys pick, Tab or Enter fills it in. Antigravity cannot be messaged, so it has none.
 
+## The company: roles and reporting lines
+
+Give your agents roles and decide who follows whom, across tools and projects. First give Claude Code and Codex the company tools, once:
+
+```sh
+aw company install      # or, from the source folder: node bin/aw.js company install
+```
+
+Then restart open sessions and just tell them:
+
+- "From now on you are the CTO. You own the API contracts."
+- "From now on you follow the agent in billing."
+- "Hand the CTO role to the Codex in shop-api."
+
+The **Chart** view shows the result, live. You can also drag one agent onto another there to make it report to it, or set **Role** and **Reports to** at the top of an agent's panel.
+
+- A role stays in the chart when its agent finishes. It shows as vacant until another agent takes it.
+- The chart is kept in `~/.agentwatch/company.json`.
+- `aw company uninstall` takes the tools out again. It uses each tool's own `mcp add` and `mcp remove` commands.
+- Your agent tool may ask you before a company tool runs, like any other tool.
+
+Agents cannot message each other or share memory yet. Those are the next steps in [the plan](docs/COMPANY_PLAN.md). Antigravity and local models cannot use these tools yet, but you can place them in the chart from the page.
+
 ## Security
 
 The link `npm start` prints contains a random access token made at start; the service only listens on `127.0.0.1` (unless you turn on [phone access](#use-it-from-your-phone)) and refuses requests without that token. Anyone who has the link can type into the agents it started, so do not share it. The page can only start Claude Code and Codex; starting other commands needs the token in `~/.agentwatch/service.json`, which only your user can read.

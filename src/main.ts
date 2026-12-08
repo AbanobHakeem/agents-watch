@@ -4,6 +4,8 @@ import { ClaudeAdapter } from './adapters/claude.ts';
 import { CodexAdapter } from './adapters/codex.ts';
 import { LocalProxy } from './adapters/local.ts';
 import { Approvals } from './core/approvals.ts';
+import { Company } from './core/company.ts';
+import { identifyCaller } from './core/company-calls.ts';
 import { Devices } from './core/devices.ts';
 import { linkByProcessTree } from './core/hierarchy.ts';
 import { withdrawAnswered } from './core/hook-handler.ts';
@@ -37,6 +39,9 @@ const dataDir = path.dirname(serviceFilePath());
 const tasks = new Tasks(store, path.join(dataDir, 'tasks.json'));
 const remembered = new Remembered(store, path.join(dataDir, 'agents.json'));
 const terminals = new Terminals(store, undefined, approvals);
+const company = new Company(store, path.join(dataDir, 'company.json'));
+/** The company tools find their caller from the process that started `aw mcp`, or its Codex thread. */
+const identify = (pid: number, thread?: string) => identifyCaller(pid, scanner, store, terminals.list(), thread);
 withdrawAnswered(store, approvals);
 const rulesFile = path.join(dataDir, 'rules.json');
 const rules = () => loadRules(rulesFile);
@@ -94,7 +99,7 @@ if (push) {
   approvals.on('change', () => push.changed());
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 

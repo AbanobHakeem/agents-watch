@@ -682,3 +682,40 @@ select.pill { width: auto; padding: 3px 8px; }
 #layout button { border: 0; border-radius: 0; padding: 3px 10px; }
 #layout button + button { border-left: 1px solid var(--line); }
 #layout button[aria-pressed="true"] { background: var(--row-hover); font-weight: 600; color: var(--turn); }
+
+/* The company chart: an indented tree with lines from each manager to its reports. */
+#chart { padding: 0 16px 24px; }
+#chart > .error { margin: 12px 2px 0; }
+.org, .org ul { list-style: none; margin: 0; padding: 0; }
+.org ul { margin-left: 22px; padding-left: 18px; border-left: 2px solid var(--line); }
+.org li { position: relative; padding: 6px 0; }
+.org ul > li::before { content: ""; position: absolute; left: -18px; top: 32px; width: 16px; border-top: 2px solid var(--line); }
+.org-card {
+  display: flex; align-items: center; gap: 12px; max-width: 460px; padding: 10px 14px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; cursor: grab;
+}
+.org-card[role="button"]:hover { background: var(--row-hover); }
+.org-card:focus-visible { outline: 2px solid var(--turn); outline-offset: 2px; }
+.org-card.selected { border-color: var(--turn); box-shadow: 0 0 0 1px var(--turn); }
+.org-card[data-state="working"] { border-color: color-mix(in srgb, var(--running) 45%, var(--line)); }
+.org-card[data-state="asking"] { border-color: var(--ask); }
+.org-card.vacant { border-style: dashed; background: none; }
+.org-card.vacant .avatar { filter: grayscale(1); opacity: 0.45; }
+.org-card .avatar { --size: 36px; }
+.org-card .pill { margin-left: auto; }
+.org-card.drop, .org-loose.drop { outline: 2px dashed var(--turn); outline-offset: 3px; }
+.org-text { min-width: 0; display: flex; flex-direction: column; }
+.org-role { font-size: 13.5px; }
+.org-card.vacant .org-role, .org-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-name { font-size: 13px; }
+.org-hint { margin: 0 2px 10px; }
+.org-loose { margin-top: 18px; padding-bottom: 8px; border-radius: 14px; }
+.org-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.org-row .org-card { flex: 1 1 260px; }
+
+#org-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }
+#org-role { color: var(--fg); font-weight: 600; }
+#org-role-edit { padding: 0 6px; font-size: 12px; color: var(--muted); border-color: transparent; }
+#org-role-edit:hover { border-color: var(--line); color: var(--fg); }
+#org-role-input { width: 12em; padding: 1px 6px; font-size: 12px; }
+#org-manager { width: auto; max-width: 18em; padding: 1px 4px; font-size: 12px; }

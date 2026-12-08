@@ -4,6 +4,7 @@
 
 import http from 'node:http';
 import { hooksInstalled, settingsFile, setHooks } from './platform/claude-hooks.ts';
+import { companyStatus, MCP_NAME, setCompany } from './platform/company-mcp.ts';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +25,8 @@ const USAGE = `Usage:
   aw ls
   aw attach <terminal id>
   aw hooks install | uninstall | status    approve Claude's actions from the page
+  aw company install | uninstall | status  give Claude Code and Codex the company tools (roles, reporting lines)
+  aw mcp                                   the company's MCP server; agents start it themselves
 
 Examples:
   aw run claude
@@ -132,6 +135,18 @@ function hooks(action: string | undefined): void {
   console.log(`The previous version is saved as ${file}.before-agentwatch`);
 }
 
+function company(action: string | undefined): void {
+  if (action !== 'install' && action !== 'uninstall' && action !== 'status') fail(USAGE);
+  const results = action === 'status' ? companyStatus() : setCompany(action === 'install');
+  for (const r of results) {
+    if (r.missing) console.log(`${r.tool}: not installed on this computer`);
+    else if (action === 'status') console.log(`${r.tool}: ${r.ok ? 'has' : 'does not have'} the company tools`);
+    else if (!r.ok) console.log(`${r.tool}: could not ${action} them:\n  ${r.detail?.replace(/\n/g, '\n  ')}`);
+    else console.log(`${r.tool}: ${action === 'install' ? `added the "${MCP_NAME}" MCP server` : `removed the "${MCP_NAME}" MCP server`}`);
+  }
+  if (action === 'install') console.log('Sessions started from now on have the tools. Ones already open need restarting.');
+}
+
 /** Opens a window on the running service, or starts the service in the background with one. */
 async function app(action?: string): Promise<void> {
   if (action === 'install' || action === 'uninstall') {
@@ -174,6 +189,8 @@ async function main(argv: string[]): Promise<void> {
   const [verb, ...rest] = argv;
   if (!verb || verb === '--help' || verb === '-h') return console.log(USAGE);
   if (verb === 'hooks') return hooks(rest[0]);
+  if (verb === 'company') return company(rest[0]);
+  if (verb === 'mcp') return void (await import('./mcp.ts'));
   // Loaded only when asked for: starting the service is a side effect of loading it.
   if (verb === 'start') return void (await import('./main.ts'));
   if (verb === 'doctor') return (await import('./doctor.ts')).doctor();

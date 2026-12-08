@@ -23,6 +23,7 @@
       <button type="button" data-layout="world" title="The office">World</button>
       <button type="button" data-layout="watch" title="The watch on the ice wall">Watch</button>
       <button type="button" data-layout="cards" title="A plain list">Cards</button>
+      <button type="button" data-layout="chart" title="Roles and who reports to whom">Chart</button>
     </div>
     <button id="sounds" type="button" aria-pressed="true" title="Sound effects in the office">🔊</button>
     <button id="group-by" type="button" aria-pressed="false">Group by task</button>
@@ -44,6 +45,7 @@
     <section id="list">
     <div id="world" aria-label="Agents at work"></div>
     <div id="agents"></div>
+    <div id="chart" aria-label="The company" hidden></div>
     <div id="empty" class="notice" hidden>
       <div id="empty-icons"></div>
       <p>No agents yet. Start Claude Code or Codex in any terminal and it appears here.</p>
@@ -56,6 +58,11 @@
         <div class="detail-names">
           <div class="title-row"><h2 id="detail-title"></h2><button id="rename" type="button" title="Give this agent a name" aria-label="Rename">✎</button></div>
           <p id="detail-meta" class="sub"></p>
+          <div id="org-line" class="sub" hidden>
+            <span>Role:</span> <span id="org-role"></span>
+            <button id="org-role-edit" type="button" title="Give this agent a role, such as CTO">Set role</button>
+            <label>Reports to <select id="org-manager" aria-label="Reports to"></select></label>
+          </div>
         </div>
         <button id="detail-close" type="button">Close</button>
       </div>
