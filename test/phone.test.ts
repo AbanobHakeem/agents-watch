@@ -123,12 +123,19 @@ test('pairing is started from the page only, and the phone gets its own token', 
   assert.ok(made.link.startsWith(`${server.phoneUrl}#pair=`));
   assert.equal(made.rows.length, made.rows[0].length);
 
-  const code = made.link.split('#pair=')[1];
+  // The app pins the certificate from the link, so it must be this server's.
+  const params = new URLSearchParams(made.link.split('#')[1]);
+  const code = params.get('pair');
+  assert.equal(params.get('fp'), (await (await local('GET', 'api/phone', server.token)).json() as any).fingerprint);
   assert.equal((await phone('POST', '/api/pair', { body: { code: 'nope', name: 'x' } })).status, 401);
   const paired = await phone('POST', '/api/pair', { body: { code, name: 'Android' } });
   assert.equal(paired.status, 201);
   token = paired.data.token;
   assert.equal((await phone('GET', '/api/agents', { auth: token })).status, 200);
+  // The phone app's notifications read how many agents need you.
+  const attention = await phone('GET', '/api/attention', { auth: token });
+  assert.equal(attention.status, 200);
+  assert.deepEqual(Object.keys(attention.data), ['needsYou', 'yourTurn']);
 });
 
 test('the two sides do not accept each other’s tokens, or other hosts and origins', async () => {

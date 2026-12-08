@@ -1,6 +1,6 @@
 {
   "name": "agentwatch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "One live view of every AI agent on your machines",
   "license": "MIT",
   "private": true,

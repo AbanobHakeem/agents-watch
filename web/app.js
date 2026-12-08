@@ -76,7 +76,15 @@ function readToken() {
 
 /** A phone swaps the code from the QR for its own token, and keeps that. */
 async function pairPhone() {
-  const code = new URLSearchParams(location.hash.slice(1)).get('pair');
+  const params = new URLSearchParams(location.hash.slice(1));
+  // The Android app pairs by itself and hands the page its token this way, in the fragment.
+  const given = params.get('device');
+  if (given) {
+    history.replaceState(null, '', location.pathname);
+    localStorage.setItem(DEVICE_KEY, given);
+    return given;
+  }
+  const code = params.get('pair');
   if (!code) return localStorage.getItem(DEVICE_KEY);
   history.replaceState(null, '', location.pathname);
   const device = navigator.userAgent.match(/iPhone|iPad|Android/)?.[0] ?? 'Phone';
@@ -1182,7 +1190,7 @@ function renderRequests() {
 
 const notifyButton = document.getElementById('notify');
 const NOTIFY_KEY = 'aw-notify';
-const notifying = () => localStorage.getItem(NOTIFY_KEY) === 'on' && Notification.permission === 'granted';
+const notifying = () => 'Notification' in window && localStorage.getItem(NOTIFY_KEY) === 'on' && Notification.permission === 'granted';
 
 function renderNotifyButton() {
   const on = notifying();

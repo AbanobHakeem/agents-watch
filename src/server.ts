@@ -62,7 +62,7 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
 };
 
 /** What a paired phone may do. Everything else is refused, whatever is added later. */
-const PHONE_GET = /^\/api\/(stream|agents|agents\/[^/]+\/(events|plan))$/;
+const PHONE_GET = /^\/api\/(stream|attention|agents|agents\/[^/]+\/(events|plan))$/;
 const PHONE_POST = /^\/api\/(approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop|name|remove)|tasks)$/;
 
 export interface PhoneOptions {
@@ -254,7 +254,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       if (url.pathname === '/api/agents') return send(res, 200, store.list());
 
-      // For the desktop app's tray: how many agents need you right now.
+      // For the desktop app's tray and the phone app's notifications: how many agents need you right now.
       if (url.pathname === '/api/attention') {
         const waiting = new Set(approvals.list().map((r) => r.agentId));
         for (const a of store.list()) if (a.blocked) waiting.add(a.id);
@@ -389,7 +389,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return send(res, 200, {});
       }
       const { code, expiresAt } = phone.devices.startPairing();
-      const link = `https://${phoneHost}/#pair=${code}`;
+      // The fingerprint lets the phone app trust exactly this certificate; the page ignores it.
+      const link = `https://${phoneHost}/#pair=${code}&fp=${encodeURIComponent(phone.certificate.fingerprint)}`;
       const qr = qrcode(0, 'M');
       qr.addData(link);
       qr.make();

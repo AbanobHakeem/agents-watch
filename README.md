@@ -33,6 +33,7 @@ Get the installer for your computer from the [latest release](https://github.com
 | macOS, Intel | `AgentWatch_…_x64.dmg` |
 | Ubuntu, Debian, Mint | `AgentWatch_…_amd64.deb`, then `sudo apt install ./AgentWatch_…_amd64.deb` |
 | Fedora, openSUSE | `AgentWatch-….x86_64.rpm` |
+| Android 10 or newer | `AgentWatch_…_android.apk`, see [Use it from your phone](#use-it-from-your-phone) |
 
 The app is a window with a tray icon: closing the window keeps AgentWatch running in the tray, which shows how many agents need you and notifies you when one asks. **Quit** in the tray menu stops it.
 
@@ -51,7 +52,7 @@ npm start
 
 Open the link it prints. Agents you already have running appear on their own. To get one you can type to, press **+ New agent** and pick its folder, or run `aw run claude` in a terminal (after `npm link`), or open an existing conversation and press **Continue here**.
 
-**Status:** phase 12 of the [build order](PLAN.md#build-order), plus the office, voice and the Watch. It has been used day to day on Linux. Windows and macOS pass the tests in CI but have not been tried on a real machine; the desktop app is built for every system, and the phone apps are not built yet.
+**Status:** phase 12 of the [build order](PLAN.md#build-order), plus the office, voice and the Watch. It has been used day to day on Linux. Windows and macOS pass the tests in CI but have not been tried on a real machine; the desktop app is built for every system and there is an Android app; there is no iPhone app yet.
 
 ## Reading the page
 
@@ -125,9 +126,11 @@ Off unless you ask for it:
 aw start --phone              # or: npm start -- --phone
 ```
 
-Then press **Phone** on the page, **Pair a phone**, and scan the code with the phone's camera. Both must be on the same network.
+Then press **Phone** on the page and **Pair a phone**. Both must be on the same network.
 
-The first time, the phone warns that it does not know the certificate, because your computer made it itself. Before continuing, check that the SHA-256 fingerprint the phone shows is the one under the code.
+**With the Android app** (Android 10 or newer): download `AgentWatch_…_android.apk` from the [latest release](https://github.com/AbanobHakeem/agents-watch/releases/latest) on the phone and open it. Android asks once to allow installing apps from your browser. Open AgentWatch, press **Scan the code**, and point it at the code on your computer. The code carries your computer's certificate fingerprint, so the app trusts that certificate and no other, with no warning to click through. It then tells you when an agent needs you, also while the app is closed: it checks every 10 seconds, and **Stop watching** in its notification turns that off until you open the app again.
+
+**With the phone's browser**: scan the code with the camera. The first time, the phone warns that it does not know the certificate, because your computer made it itself. Before continuing, check that the SHA-256 fingerprint the phone shows is the one under the code.
 
 | A paired phone can | It cannot |
 |---|---|
@@ -141,7 +144,7 @@ The first time, the phone warns that it does not know the certificate, because y
 - **Never forward this port from your router or otherwise put it on the internet.** To reach it away from home, use a private network such as Tailscale or WireGuard and give `--phone` that address.
 - If your computer's address changes, pair again. A firewall may need to allow the port.
 - Making the certificate needs `openssl`, which macOS and Linux have and Git for Windows includes.
-- The phone is told about new requests only while the page is open on it. Push notifications would need the native apps (phase 11).
+- In the browser, the phone is told about new requests only while the page is open on it. The Android app tells you while it is closed too.
 
 ## Windows and macOS
 
@@ -268,7 +271,7 @@ npm run dev        # restarts on changes
 npm run desktop    # the desktop app (needs Rust and, on Linux, the WebKitGTK libraries)
 ```
 
-The desktop app is a [Tauri](https://tauri.app) window in `desktop/` that starts the service itself. Pushing a `v*` tag builds the installers for every system and publishes them as a release.
+The desktop app is a [Tauri](https://tauri.app) window in `desktop/` that starts the service itself. The Android app in `android/` is a small Kotlin app (`cd android && ./gradlew assembleDebug`). Pushing a `v*` tag builds the installers for every system and the Android app, and publishes them as a release.
 
 CI runs both on Linux, Windows and macOS. The page is plain HTML and JavaScript with no build step; the service is TypeScript that Node runs directly.
 
