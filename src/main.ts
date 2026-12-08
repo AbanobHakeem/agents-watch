@@ -21,6 +21,8 @@ import { removeServiceFile, serviceFilePath, writeServiceFile } from './platform
 import { openWindow } from './platform/window.ts';
 import { Remembered } from './core/remembered.ts';
 import { startServer, type PhoneOptions } from './server.ts';
+import { attention } from './core/attention.ts';
+import { PushNotifier, pushRelay } from './platform/push.ts';
 
 const store = new Store();
 const paths = agentPaths();
@@ -84,7 +86,15 @@ try {
   process.exit(1);
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered });
+// Paired phone apps get a push when an agent needs you, through the relay.
+const relay = phone ? pushRelay() : undefined;
+const push = phone && relay ? new PushNotifier(phone.devices, relay, () => attention(store, approvals).needsYou) : undefined;
+if (push) {
+  store.on('agent', () => push.changed());
+  approvals.on('change', () => push.changed());
+}
+
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 

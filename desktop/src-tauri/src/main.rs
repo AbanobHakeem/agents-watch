@@ -16,8 +16,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, Url, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
@@ -39,6 +40,8 @@ struct Attention {
 struct Service {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
+    /// Counts starts, so a service stopped on purpose (to restart it) is not reported as a failure.
+    generation: u64,
 }
 
 type Shared = Arc<Mutex<Service>>;
@@ -68,16 +71,53 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// The app's own pages: tauri://localhost on Linux and macOS, http://tauri.localhost on Windows.
+fn is_own_page(url: &Url) -> bool {
+    url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
+}
+
 fn show_error(app: &AppHandle, title: &str, text: &str, detail: &str) {
-    if let Some(window) = app.get_webview_window("main") {
-        let js = format!(
-            "window.showError({}, {}, {})",
-            serde_json::to_string(title).unwrap(),
-            serde_json::to_string(text).unwrap(),
-            serde_json::to_string(detail).unwrap()
-        );
-        let _ = window.eval(&js);
-        let _ = window.show();
+    let Some(window) = app.get_webview_window("main") else { return };
+    let problem = serde_json::json!({ "title": title, "text": text, "detail": detail });
+    if window.url().map(|u| is_own_page(&u)).unwrap_or(false) {
+        let _ = window.eval(&format!("window.showError({0}.title, {0}.text, {0}.detail)", problem));
+    } else {
+        // It was showing AgentWatch: go back to the app's page, which shows the problem.
+        let base = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
+        let mut url = Url::parse(base).unwrap().join("index.html").unwrap();
+        url.set_fragment(Some(&format!("error={}", urlencode(&problem.to_string()))));
+        let _ = window.navigate(url);
+    }
+    let _ = window.show();
+}
+
+fn urlencode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Phones may connect only after you turn it on, in the tray menu. The choice is kept here.
+fn phone_flag(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|dir| dir.join("allow-phones"))
+}
+
+fn phones_allowed(app: &AppHandle) -> bool {
+    phone_flag(app).map(|f| f.exists()).unwrap_or(false)
+}
+
+fn set_phones_allowed(app: &AppHandle, on: bool) {
+    let Some(flag) = phone_flag(app) else { return };
+    if on {
+        if let Some(dir) = flag.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&flag, b"");
+    } else {
+        let _ = std::fs::remove_file(&flag);
     }
 }
 
@@ -95,6 +135,7 @@ fn start_service(app: &AppHandle, service: Shared) {
     command
         .arg(&script)
         .arg("--desktop")
+        .args(if phones_allowed(app) { &["--phone"][..] } else { &[][..] })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -117,11 +158,13 @@ fn start_service(app: &AppHandle, service: Shared) {
     };
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    {
+    let generation = {
         let mut s = service.lock().unwrap();
         s.stdin = child.stdin.take();
         s.child = Some(child);
-    }
+        s.generation += 1;
+        s.generation
+    };
 
     // The last lines it wrote to stderr, to explain a failed start.
     let errors = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -142,6 +185,7 @@ fn start_service(app: &AppHandle, service: Shared) {
     let app = app.clone();
     thread::spawn(move || {
         let mut opened = false;
+        let mut watching = false;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Some(link) = line.strip_prefix("AW_WINDOW ") {
                 if let (Some(window), Ok(url)) = (app.get_webview_window("main"), Url::parse(link.trim())) {
@@ -150,14 +194,20 @@ fn start_service(app: &AppHandle, service: Shared) {
                 }
             } else if let Some(json) = line.strip_prefix("AW_SERVICE ") {
                 if let Ok(info) = serde_json::from_str::<ServiceInfo>(json) {
-                    let app = app.clone();
-                    thread::spawn(move || watch_attention(app, info));
+                    if !watching {
+                        watching = true;
+                        let (app, service) = (app.clone(), service.clone());
+                        thread::spawn(move || watch_attention(app, info, service, generation));
+                    }
                 }
             } else {
                 println!("[service] {line}");
             }
         }
-        // Its output ended: the service is gone.
+        // Its output ended: the service is gone. Unless it was restarted on purpose, say so.
+        if service.lock().unwrap().generation != generation {
+            return;
+        }
         let detail = errors.lock().unwrap().join("\n");
         if detail.contains("EADDRINUSE") {
             show_error(
@@ -165,6 +215,13 @@ fn start_service(app: &AppHandle, service: Shared) {
                 "AgentWatch is already running",
                 "It was started somewhere else, for example from a terminal. Stop it there (or run: aw stop), then open the app again.",
                 "",
+            );
+        } else if detail.contains("Phone access could not start") {
+            show_error(
+                &app,
+                "Phone access could not start",
+                "Turn off \"Allow phones to connect\" in the tray menu, or fix the problem below and open the app again.",
+                &detail,
             );
         } else if !opened {
             show_error(&app, "AgentWatch could not start", "The service stopped while starting.", &detail);
@@ -176,11 +233,12 @@ fn start_service(app: &AppHandle, service: Shared) {
 
 /// Keeps the tray and the window title up to date with how many agents need you, and notifies
 /// when that number goes up.
-fn watch_attention(app: AppHandle, info: ServiceInfo) {
+fn watch_attention(app: AppHandle, info: ServiceInfo, service: Shared, generation: u64) {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
     let url = format!("{}api/attention", info.url);
     let mut last = 0u32;
-    loop {
+    // Until this service is stopped or replaced.
+    while service.lock().unwrap().generation == generation {
         let reply = agent
             .get(&url)
             .set("Authorization", &format!("Bearer {}", info.admin_token))
@@ -221,6 +279,7 @@ fn watch_attention(app: AppHandle, info: ServiceInfo) {
 /// Ends the service gently: closing its input tells it to shut down and stop its agents.
 fn stop_service(service: &Shared) {
     let mut s = service.lock().unwrap();
+    s.generation += 1;
     s.stdin.take();
     if let Some(mut child) = s.child.take() {
         let deadline = Instant::now() + Duration::from_secs(6);
@@ -247,15 +306,29 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let open = MenuItem::with_id(app, "open", "Open AgentWatch", true, None::<&str>)?;
+            let phones = CheckMenuItem::with_id(app, "phones", "Allow phones to connect", true, phones_allowed(&handle), None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AgentWatch", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let line = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open, &phones, &line, &quit])?;
+            let for_menu = for_setup.clone();
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("AgentWatch")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
+                .on_menu_event(move |app, event| match event.id.as_ref() {
                     "open" => show_main(app),
+                    "phones" => {
+                        // Phone access is set when the service starts, so it restarts. Agents it
+                        // started in its own terminals stop with it; others keep running.
+                        set_phones_allowed(app, phones.is_checked().unwrap_or(false));
+                        show_main(app);
+                        let (app, service) = (app.clone(), for_menu.clone());
+                        thread::spawn(move || {
+                            stop_service(&service);
+                            start_service(&app, service);
+                        });
+                    }
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -277,11 +350,10 @@ fn main() {
         })
         .on_page_load({
             let service = service.clone();
-            move |webview, payload| {
-                // A reload of the page itself lands on the loading page or loses nothing; but if the
-                // window comes back to the bundled loading page, ask for a fresh link.
-                if payload.url().scheme() == "tauri" || payload.url().host_str() == Some("tauri.localhost") {
-                    let _ = webview;
+            move |_webview, payload| {
+                // Back on the app's own page (not to show a problem): ask the service for a fresh link.
+                let url = payload.url();
+                if payload.event() == PageLoadEvent::Finished && is_own_page(url) && !url.fragment().unwrap_or("").starts_with("error=") {
                     request_window(&service);
                 }
             }

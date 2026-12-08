@@ -84,8 +84,7 @@ class WatchService : Service() {
                 }
                 notifications.notify(ONGOING_ID, status(text))
                 if (needsYou > last) {
-                    val body = if (needsYou == 1) "An agent is asking a question or waiting for approval." else "$needsYou agents are asking or waiting for approval."
-                    notifications.notify(ALERT_ID, alert("An agent needs you", body))
+                    notifyNeedsYou(this, needsYou)
                 } else if (needsYou == 0 && last > 0) {
                     notifications.cancel(ALERT_ID)
                 }
@@ -128,15 +127,7 @@ class WatchService : Service() {
             .build()
     }
 
-    private fun alert(title: String, text: String): Notification =
-        Notification.Builder(this, CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setContentIntent(openApp())
-            .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_MESSAGE)
-            .build()
+    private fun alert(title: String, text: String): Notification = alert(this, title, text)
 
     companion object {
         const val CHANNEL_STATUS = "status"
@@ -146,6 +137,33 @@ class WatchService : Service() {
         private const val POLL_MS = 10_000L
         private const val RETRY_MS = 30_000L
         private const val ACTION_STOP = "dev.agentwatch.phone.STOP"
+
+        private fun alert(context: Context, title: String, text: String): Notification =
+            Notification.Builder(context, CHANNEL_ALERTS)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        context, 0,
+                        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    ),
+                )
+                .setAutoCancel(true)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .build()
+
+        /** "An agent needs you", with how many when known. */
+        fun notifyNeedsYou(context: Context, count: Int?) {
+            createChannels(context)
+            val body = when (count) {
+                null -> "Open AgentWatch to see which one."
+                1 -> "An agent is asking a question or waiting for approval."
+                else -> "$count agents are asking or waiting for approval."
+            }
+            context.getSystemService(NotificationManager::class.java).notify(ALERT_ID, alert(context, "An agent needs you", body))
+        }
 
         fun createChannels(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)

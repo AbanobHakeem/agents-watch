@@ -2,6 +2,12 @@ plugins {
     id("com.android.application")
 }
 
+// Push notifications need the Firebase project's google-services.json in this folder. Without
+// it the app still works, and checks every 10 seconds instead.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // Release builds are signed with your key when these are set (GitHub Actions takes them from
 // the repository's secrets); otherwise with the debug key, which is fine for trying it out.
 val keystore = System.getenv("AW_KEYSTORE")
@@ -43,4 +49,6 @@ android {
 dependencies {
     // Google's QR scanner: it runs in Google Play services, so the app needs no camera permission.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Push: wakes the app when an agent needs you, even while the phone sleeps.
+    implementation("com.google.firebase:firebase-messaging:25.0.1")
 }

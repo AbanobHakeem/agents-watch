@@ -18,6 +18,8 @@ export interface Device {
 
 interface Stored extends Device {
   tokenHash: string;
+  /** The phone app's push ID, given by Firebase, when it has one. */
+  pushToken?: string;
 }
 
 const hash = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
@@ -78,6 +80,27 @@ export class Devices extends EventEmitter<{ revoked: [string] }> {
     if (!token) return undefined;
     const given = hash(token);
     return this.devices.find((d) => d.tokenHash === given)?.id;
+  }
+
+  setPushToken(id: string, pushToken: string): void {
+    const device = this.devices.find((d) => d.id === id);
+    if (!device || device.pushToken === pushToken) return;
+    // One phone, one ID: a reinstalled app may hand the same ID to a new pairing.
+    for (const d of this.devices) if (d.pushToken === pushToken) delete d.pushToken;
+    device.pushToken = pushToken;
+    this.save();
+  }
+
+  /** Forgets a push ID Firebase no longer knows, for example after the app was uninstalled. */
+  dropPushToken(pushToken: string): void {
+    const device = this.devices.find((d) => d.pushToken === pushToken);
+    if (!device) return;
+    delete device.pushToken;
+    this.save();
+  }
+
+  pushTokens(): string[] {
+    return this.devices.flatMap((d) => (d.pushToken ? [d.pushToken] : []));
   }
 
   revoke(id: string): boolean {

@@ -32,6 +32,13 @@
       document.getElementById('box').append(pre);
     }
   };
+  // When the window was showing AgentWatch, the app comes back here with the problem in the address.
+  if (location.hash.startsWith('#error=')) {
+    try {
+      const { title, text, detail } = JSON.parse(decodeURIComponent(location.hash.slice(7)));
+      window.showError(title, text, detail);
+    } catch {}
+  }
 </script>
 </body>
 </html>

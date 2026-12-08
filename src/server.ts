@@ -7,6 +7,7 @@
 // Phone access is a second, encrypted listener on a private address, off unless asked for.
 // It accepts only paired devices' tokens, and only the few actions listed in PHONE_*.
 
+import { attention } from './core/attention.ts';
 import type { Remembered } from './core/remembered.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -63,7 +64,7 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
 
 /** What a paired phone may do. Everything else is refused, whatever is added later. */
 const PHONE_GET = /^\/api\/(stream|attention|agents|agents\/[^/]+\/(events|plan))$/;
-const PHONE_POST = /^\/api\/(approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop|name|remove)|tasks)$/;
+const PHONE_POST = /^\/api\/(push|approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop|name|remove)|tasks)$/;
 
 export interface PhoneOptions {
   /** A private network address of this computer. */
@@ -95,6 +96,8 @@ export interface ServerOptions {
   tasks?: Tasks;
   /** Without it nothing outside this computer can connect. */
   phone?: PhoneOptions;
+  /** The push relay, when push notifications are on. */
+  pushRelay?: string;
   rules?: () => Rule[];
   /** Stop an agent AgentWatch did not start. Returns false when it cannot. */
   stopExternal?: (agent: Agent) => boolean;
@@ -236,6 +239,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return send(res, 403, { error: 'not available from a phone' });
       }
 
+      // The phone app's push ID, so a push can wake it when an agent needs you.
+      if (url.pathname === '/api/push' && req.method === 'POST' && device) {
+        const pushToken = String(parseObject(await readText(req, 8192)).token ?? '');
+        if (!/^[\w:.-]{20,4096}$/.test(pushToken)) return send(res, 400, { error: 'not a push token' });
+        phone!.devices.setPushToken(device, pushToken);
+        return send(res, 200, { push: !!opts.pushRelay });
+      }
+
       if (req.method === 'POST') return await act(req, res, url.pathname, admin, fromPhone);
 
       if (url.pathname === '/api/phone') {
@@ -256,10 +267,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
       // For the desktop app's tray and the phone app's notifications: how many agents need you right now.
       if (url.pathname === '/api/attention') {
-        const waiting = new Set(approvals.list().map((r) => r.agentId));
-        for (const a of store.list()) if (a.blocked) waiting.add(a.id);
-        const turn = store.list().filter((a) => a.status === 'waiting' && !waiting.has(a.id)).length;
-        return send(res, 200, { needsYou: waiting.size, yourTurn: turn });
+        return send(res, 200, attention(store, approvals));
       }
 
       // For picking where a new agent starts. Phones cannot start agents, so they never see this.

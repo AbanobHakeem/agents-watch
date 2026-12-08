@@ -35,6 +35,15 @@
                 android:value="Notifies you when an AI agent running on your own computer needs a decision" />
         </service>
 
+        <!-- Receives "an agent needs you" pushes. They carry nothing else. -->
+        <service
+            android:name=".PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- Google's QR scanner module, downloaded with the app instead of on first use. -->
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"

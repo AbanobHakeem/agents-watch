@@ -21,13 +21,24 @@ export function phoneAddresses(interfaces = os.networkInterfaces()): string[] {
     .map((a) => a.address);
 }
 
-/** The address asked for, or the only suitable one. Throws with what to do otherwise. */
+/** Tailscale's range: such an address reaches this computer from anywhere the phone is signed in. */
+export function isTailscaleAddress(address: string): boolean {
+  const [a, b] = address.split('.').map(Number) as [number, number];
+  return isPrivateAddress(address) && a === 100 && b >= 64 && b <= 127;
+}
+
+/**
+ * The address asked for, or the only suitable one. With Tailscale on, its address wins: it works
+ * at home and away, where the Wi-Fi address works only at home. Throws with what to do otherwise.
+ */
 export function choosePhoneAddress(wanted: string | undefined, found = phoneAddresses()): string {
   if (wanted) {
     if (!isPrivateAddress(wanted)) throw new Error(`${wanted} is not a private network address`);
     return wanted;
   }
   if (found.length === 1) return found[0]!;
+  const tailscale = found.filter(isTailscaleAddress);
+  if (tailscale.length === 1) return tailscale[0]!;
   if (!found.length) throw new Error('no private network found: connect to Wi-Fi or a private network first');
   throw new Error(`several networks found, name one: --phone ${found.join(' or --phone ')}`);
 }

@@ -27,6 +27,9 @@ test('only private addresses are offered, never public ones or containers', () =
   assert.throws(() => choosePhoneAddress('0.0.0.0', found), /not a private/);
   assert.throws(() => choosePhoneAddress(undefined, ['10.0.0.1', '10.0.0.2']), /several/);
   assert.throws(() => choosePhoneAddress(undefined, []), /no private network/);
+  // With Tailscale on, its address is chosen: it works away from home too.
+  assert.equal(choosePhoneAddress(undefined, ['192.168.1.20', '100.101.102.103']), '100.101.102.103');
+  assert.equal(choosePhoneAddress('192.168.1.20', ['192.168.1.20', '100.101.102.103']), '192.168.1.20');
 });
 
 test('a pairing code works once, for a short time, and a removed phone stays removed', async () => {
@@ -74,7 +77,7 @@ before(async () => {
   const terminals = new Terminals(store, () => fake, approvals);
   const terminal = terminals.start({ command: 'bash', cwd: dir });
   store.upsert({ id: 'mine', source: 'unknown', status: 'waiting', tokens: emptyTokens(), terminalId: terminal.id });
-  server = await startServer({ store, port: 0, terminals, approvals, phone: { host: '127.0.0.1', port: 0, certificate, devices } });
+  server = await startServer({ store, port: 0, terminals, approvals, phone: { host: '127.0.0.1', port: 0, certificate, devices }, pushRelay: 'https://relay.example/wake' });
 });
 
 after(async () => {
@@ -136,6 +139,14 @@ test('pairing is started from the page only, and the phone gets its own token', 
   const attention = await phone('GET', '/api/attention', { auth: token });
   assert.equal(attention.status, 200);
   assert.deepEqual(Object.keys(attention.data), ['needsYou', 'yourTurn']);
+});
+
+test('the phone app hands over its push ID, and only a paired phone can', async () => {
+  const id = 'fcm:APA91b-push-id_0123456789';
+  assert.equal((await phone('POST', '/api/push', { body: { token: id } })).status, 401);
+  assert.deepEqual(await phone('POST', '/api/push', { auth: token, body: { token: id } }), { status: 200, data: { push: true } });
+  assert.equal((await phone('POST', '/api/push', { auth: token, body: { token: 'no' } })).status, 400);
+  assert.equal((await local('POST', 'api/push', server.token, { token: id })).status, 404);
 });
 
 test('the two sides do not accept each other’s tokens, or other hosts and origins', async () => {

@@ -155,6 +155,7 @@ class MainActivity : Activity() {
                 text = "Pair again"
                 setOnClickListener {
                     Connection.forget(this@MainActivity)
+                    Push.forget(this@MainActivity)
                     stopService(Intent(this@MainActivity, WatchService::class.java))
                     showPairing(null)
                 }
@@ -214,14 +215,29 @@ class MainActivity : Activity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQUEST)
         } else {
-            WatchService.start(this)
+            watchOrPush()
+        }
+    }
+
+    /**
+     * With push, the computer wakes the phone when an agent needs you, and nothing needs to run
+     * in the background. Without it (no Firebase in this build, or a computer without the relay),
+     * the app checks by itself every 10 seconds.
+     */
+    private fun watchOrPush() {
+        val pairing = Connection.load(this) ?: return
+        if (!Push.active(this)) WatchService.start(this)
+        Push.register(this, pairing) { pushing ->
+            runOnUiThread {
+                if (pushing) stopService(Intent(this, WatchService::class.java)) else WatchService.start(this)
+            }
         }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         // Without notifications it still runs, so the page keeps working; it just cannot tell you.
-        if (requestCode == NOTIFY_REQUEST) WatchService.start(this)
+        if (requestCode == NOTIFY_REQUEST) watchOrPush()
     }
 
     @Deprecated("Used before Android 13")

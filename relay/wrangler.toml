@@ -1,0 +1,6 @@
+# AgentWatch's push relay on Cloudflare Workers (free plan).
+# Deploy: npx wrangler deploy        Key: npx wrangler secret put SERVICE_ACCOUNT < key.json
+name = "agentwatch-push"
+main = "src/relay.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
