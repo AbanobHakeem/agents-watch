@@ -103,7 +103,7 @@ function describeAgent(a: Agent): string {
 }
 
 /** How a node is called in answers. */
-function label(node: Node, store: Store, company: Company): string {
+export function label(node: Node, store: Store, company: Company): string {
   if (node.startsWith('role:')) {
     const role = company.role(node.slice('role:'.length));
     if (!role) return 'a role that no longer exists';

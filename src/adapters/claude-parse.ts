@@ -33,6 +33,7 @@ export function parseSessionFile(text: string): ClaudeSessionFile | undefined {
 export interface ParsedEvent {
   kind: EventKind;
   summary: string;
+  human?: boolean;
 }
 
 export interface ParsedLine {
@@ -130,12 +131,13 @@ export function parseTranscriptLine(line: string): ParsedLine | undefined {
 
   if (d.type === 'user' && !d.isMeta) {
     const content = d.message?.content;
+    const human = d.origin?.kind === 'human' ? { human: true } : {};
     if (typeof content === 'string') {
-      if (content.trim()) out.events.push({ kind: 'user', summary: oneLine(content) });
+      if (content.trim()) out.events.push({ kind: 'user', summary: oneLine(content), ...human });
     } else if (Array.isArray(content)) {
       for (const b of content as Block[]) {
         if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
-          out.events.push({ kind: 'user', summary: oneLine(b.text) });
+          out.events.push({ kind: 'user', summary: oneLine(b.text), ...human });
         } else if (b.type === 'tool_result') {
           out.events.push(
             b.is_error

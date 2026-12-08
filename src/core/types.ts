@@ -77,6 +77,8 @@ export interface AgentEvent {
   summary: string;
   /** A reply in full, when the summary had to cut it, so it can be read aloud. */
   text?: string;
+  /** A `user` line a person typed, as the tool records it, not one the tool added itself. */
+  human?: boolean;
 }
 
 export function emptyTokens(): TokenTotals {

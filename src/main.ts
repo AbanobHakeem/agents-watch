@@ -5,7 +5,8 @@ import { CodexAdapter } from './adapters/codex.ts';
 import { LocalProxy } from './adapters/local.ts';
 import { Approvals } from './core/approvals.ts';
 import { Company } from './core/company.ts';
-import { identifyCaller } from './core/company-calls.ts';
+import { identifyCaller, label } from './core/company-calls.ts';
+import { Bus } from './core/bus.ts';
 import { Devices } from './core/devices.ts';
 import { linkByProcessTree } from './core/hierarchy.ts';
 import { withdrawAnswered } from './core/hook-handler.ts';
@@ -42,6 +43,13 @@ const terminals = new Terminals(store, undefined, approvals);
 const company = new Company(store, path.join(dataDir, 'company.json'));
 /** The company tools find their caller from the process that started `aw mcp`, or its Codex thread. */
 const identify = (pid: number, thread?: string) => identifyCaller(pid, scanner, store, terminals.list(), thread);
+const bus = new Bus(store, company, {
+  file: path.join(dataDir, 'threads.json'),
+  approvals,
+  label: (node) => label(node, store, company),
+  typist: (agentId) => terminals.typist(agentId, approvals),
+});
+bus.start();
 withdrawAnswered(store, approvals);
 const rulesFile = path.join(dataDir, 'rules.json');
 const rules = () => loadRules(rulesFile);
@@ -99,7 +107,7 @@ if (push) {
   approvals.on('change', () => push.changed());
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
@@ -156,6 +164,7 @@ try {
 
 const shutdown = async () => {
   scanner.stop();
+  bus.stop();
   terminals.stopAll(); // they live in this process and cannot outlast it
   removeServiceFile();
   tasks.flush();

@@ -122,20 +122,32 @@ export function parseRolloutLine(line: string): CodexLine | undefined {
 
 // What the user and the agent said is taken from event_msg: the matching response_item
 // messages also carry injected instructions that would only be noise in the feed.
+function userSaid(message: unknown, out: CodexLine): void {
+  const text = typeof message === 'string' ? userRequest(message) : '';
+  if (!text) return;
+  out.prompt = oneLine(text);
+  out.events.push({ kind: 'user', summary: out.prompt, human: true });
+}
+
+function agentSaid(message: unknown, out: CodexLine): void {
+  if (typeof message === 'string' && message.trim()) out.events.push(reply(message));
+}
+
+const itemText = (item: any): string =>
+  Array.isArray(item.content) ? item.content.map((c: any) => (typeof c?.text === 'string' ? c.text : '')).join('\n') : '';
+
 function eventMessage(p: any, out: CodexLine): void {
   switch (p.type) {
-    case 'user_message': {
-      const text = typeof p.message === 'string' ? userRequest(p.message) : '';
-      if (text) {
-        out.prompt = oneLine(text);
-        out.events.push({ kind: 'user', summary: out.prompt });
-      }
+    case 'user_message':
+      userSaid(p.message, out);
       break;
-    }
     case 'agent_message':
-      if (typeof p.message === 'string' && p.message.trim()) {
-        out.events.push(reply(p.message));
-      }
+      agentSaid(p.message, out);
+      break;
+    // Newer versions of Codex record the same two as finished items instead.
+    case 'item_completed':
+      if (p.item?.type === 'UserMessage') userSaid(itemText(p.item), out);
+      else if (p.item?.type === 'AgentMessage') agentSaid(itemText(p.item), out);
       break;
     case 'task_started':
       out.turnOpen = true;

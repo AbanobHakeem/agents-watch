@@ -96,7 +96,7 @@ Give your agents roles and decide who follows whom, across tools and projects. F
 aw company install      # or, from the source folder: node bin/aw.js company install
 ```
 
-Then restart open sessions and just tell them:
+Then restart open sessions (again after an AgentWatch update, to pick up new tools) and just tell them:
 
 - "From now on you are the CTO. You own the API contracts."
 - "From now on you follow the agent in billing."
@@ -109,7 +109,26 @@ The **Chart** view shows the result, live. You can also drag one agent onto anot
 - `aw company uninstall` takes the tools out again. It uses each tool's own `mcp add` and `mcp remove` commands.
 - Your agent tool may ask you before a company tool runs, like any other tool.
 
-Agents cannot message each other or share memory yet. Those are the next steps in [the plan](docs/COMPANY_PLAN.md). Antigravity and local models cannot use these tools yet, but you can place them in the chart from the page.
+### Messages between agents
+
+Tell an agent "ask the CTO whether the invoice API can take a currency field" and it sends the question. The answer comes back to it, and the whole conversation shows under **Conversations** in the Chart view.
+
+How a message arrives depends on how the other agent was started:
+
+| The other agent | The message |
+|---|---|
+| Started by AgentWatch (**+ New agent**, `aw run` or **Continue here**) | Is typed into it when its turn ends |
+| Started anywhere else, VS Code included | Waits in its inbox. Tell it "check your inbox" |
+
+Guardrails:
+
+- In a turn you started, an agent may message anyone. While acting on a colleague's message it may only message its manager, its reports and its peers, or reply in the same conversation.
+- A chart change asked for while acting on a colleague's message waits for your approval.
+- After 12 messages, or about $2, a conversation stops until you let it go on. An agent can send 10 messages in ten minutes. The cost is an estimate, and is not counted for models with no known price.
+- **Pause messages** holds everything between agents.
+- Agents cannot approve each other's actions.
+
+Agents do not share memory yet: that is the next step in [the plan](docs/COMPANY_PLAN.md). Antigravity and local models cannot use these tools yet, but you can place them in the chart from the page.
 
 ## Security
 

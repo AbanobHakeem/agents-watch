@@ -27,3 +27,18 @@ test('a role whose holder finished is vacant and remembers who held it', () => {
   assert.equal(cto.lastHolder.id, 'a');
   assert.equal(chartForest(agents, company).loose.length, 0, 'its old holder is not listed twice');
 });
+
+test('says why a message has not arrived, and lists the newest conversation first', async () => {
+  // @ts-expect-error: plain JavaScript from the page
+  const { newestFirst, undelivered } = await import('../web/threads.js');
+  const state = { paused: false, recipient: {}, canType: false };
+  assert.equal(undelivered({ delivered: {} }, state), '');
+  assert.match(undelivered({}, state), /inbox/);
+  assert.match(undelivered({}, { ...state, canType: true }), /turn to end/);
+  assert.match(undelivered({}, { ...state, recipient: undefined }), /nobody/);
+  assert.match(undelivered({}, { ...state, paused: true }), /paused/);
+  assert.match(undelivered({ held: true }, state), /your answer/);
+  const thread = (id: string, at: string) => ({ id, messages: [{ at }] });
+  const sorted = newestFirst([thread('a', '1'), thread('b', '2'), { id: 'empty', messages: [] }]);
+  assert.deepEqual(sorted.map((t: any) => t.id), ['b', 'a']);
+});

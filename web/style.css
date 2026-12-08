@@ -719,3 +719,14 @@ select.pill { width: auto; padding: 3px 8px; }
 #org-role-edit:hover { border-color: var(--line); color: var(--fg); }
 #org-role-input { width: 12em; padding: 1px 6px; font-size: 12px; }
 #org-manager { width: auto; max-width: 18em; padding: 1px 4px; font-size: 12px; }
+
+/* Conversations between agents, under the chart. */
+.threads { margin-top: 24px; max-width: 820px; }
+.threads-head { display: flex; align-items: center; gap: 12px; }
+.threads-head .pill { margin-top: 8px; border-color: var(--line); }
+.threads-head .pill[aria-pressed="true"] { color: var(--fg); border-color: var(--ask); }
+.thread { margin-bottom: 12px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.thread h3 { margin: 0 0 8px; font-size: 13.5px; }
+.message-row { padding: 6px 0; border-top: 1px solid var(--line); }
+.message-text { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; }
+.waiting-note { color: var(--waiting); }

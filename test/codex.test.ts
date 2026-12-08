@@ -108,3 +108,13 @@ test('follows a rollout file, including one created after start', { timeout: 30_
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('reads messages from newer Codex, which records them as finished items', async () => {
+  const { parseRolloutLine } = await import('../src/adapters/codex-parse.ts');
+  const item = (type: string, text: string) =>
+    parseRolloutLine(JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item: { type, content: [{ type: 'text', text }] } } }));
+  assert.deepEqual(item('UserMessage', 'write tests')!.events, [{ kind: 'user', summary: 'write tests', human: true }]);
+  assert.equal(item('UserMessage', 'write tests')!.prompt, 'write tests');
+  assert.deepEqual(item('AgentMessage', 'done')!.events, [{ kind: 'assistant', summary: 'done' }]);
+  assert.deepEqual(item('McpToolCall', 'x')!.events, []);
+});

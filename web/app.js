@@ -8,6 +8,7 @@ import { nameOf, stateOf } from './state.js';
 import { openTerminal } from './terminal.js';
 import { buildTree } from './tree.js';
 import { chartForest, isMember, nodeLabel, renderChart } from './chart.js';
+import { renderThreads } from './threads.js';
 import { createWorld } from './world.js';
 import { matchCommands, slashQuery } from './complete.js';
 import { play, setSoundsOn, soundForChange, soundsOn, unlockSounds } from './sounds.js';
@@ -46,6 +47,8 @@ let tasks = new Map();
 let tasksSeen = false;
 /** Roles and reporting lines. */
 let company = { roles: [], reportsTo: {} };
+/** Messages between agents. */
+let conversations = { paused: false, threads: [] };
 /** Set while a card is being dragged in the chart, so redrawing does not drop it. */
 let draggingInChart = false;
 let chartError = '';
@@ -337,7 +340,8 @@ function render() {
 
 function drawChart(shown) {
   const focusedNode = chartEl.contains(document.activeElement) ? document.activeElement.dataset.node : undefined;
-  renderChart(chartEl, chartForest(shown, company), {
+  const forest = chartForest(shown, company);
+  renderChart(chartEl, forest, {
     avatar,
     stateOf: (a) => stateOf(a),
     nameOf,
@@ -346,6 +350,22 @@ function drawChart(shown) {
     onSelect: (id) => select(id),
     onMove: (node, manager) => void changeChart('/api/company/manager', { node, manager }),
     onDeleteRole: (id) => void changeChart(`/api/company/roles/${encodeURIComponent(id)}/delete`, {}),
+  });
+  renderThreads(chartEl, conversations, {
+    // A role is called by its title; an agent by its name.
+    name: (key) => {
+      const role = forest.nodes.get(key)?.role;
+      if (role) return role.title;
+      const a = agents.get(key.slice('agent:'.length));
+      return a ? nameOf(a) : 'An agent no longer listed';
+    },
+    recipient: (key) => {
+      const a = forest.nodes.get(key)?.agent;
+      return a && a.status !== 'finished' ? agents.get(a.id) : undefined;
+    },
+    time: (iso) => `${ago(iso)} ago`,
+    // Pausing is for the computer, like the rest of the chart's changes.
+    onPause: onPhone ? undefined : (paused) => void changeChart('/api/company/pause', { paused }),
   });
   if (chartError) chartEl.prepend(el('p', 'error', chartError));
   if (focusedNode) chartEl.querySelector(`[data-node="${CSS.escape(focusedNode)}"]`)?.focus();
@@ -1408,6 +1428,10 @@ function connect() {
     const line = document.getElementById('models');
     line.hidden = !models.length;
     line.textContent = `Local models loaded: ${models.join(', ')}`;
+  });
+  source.addEventListener('threads', (e) => {
+    conversations = JSON.parse(e.data);
+    render();
   });
   source.addEventListener('company', (e) => {
     company = JSON.parse(e.data);

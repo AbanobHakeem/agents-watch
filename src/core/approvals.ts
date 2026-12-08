@@ -11,6 +11,8 @@ export interface Approval {
   /** Set when the question is on screen in a terminal AgentWatch owns. */
   terminalId?: string;
   summary: string;
+  /** About the company, not about a tool: it waits for you even while no page is open. */
+  company?: boolean;
   /** One of the two human gates in the operating plan. */
   gate?: 'plan' | 'merge';
   /** Everything being approved, shown in full. */

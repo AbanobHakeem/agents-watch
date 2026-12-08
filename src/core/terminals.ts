@@ -21,6 +21,8 @@ const KEEP_EXITED_MS = 10 * 60_000;
 const SUBMIT_DELAY_MS = 150;
 const KILL_AFTER_MS = 5_000;
 const SCREEN_SETTLE_MS = 200;
+/** How long after your last keystroke a colleague's message may be typed. */
+const TYPING_PAUSE_MS = 30_000;
 
 export interface StartOptions {
   command: string;
@@ -54,6 +56,8 @@ export class Terminal extends EventEmitter<TerminalEvents> {
   exitCode?: number;
   /** The session this terminal turned out to be, once its tool has written one. */
   agentId?: string;
+  /** When you last typed into it yourself, so a colleague's message is not typed into your sentence. */
+  lastTyped = 0;
   /** Set when the program asks for pasted text to be marked as such. */
   bracketedPaste = false;
   private sending = Promise.resolve();
@@ -247,6 +251,21 @@ export class Terminals {
       this.store.annotate(id, { terminalId: t.id, ...(role && { role }), ...(parentId && { parentId }), ...(area && { area }) });
       this.store.remove(`term:${t.id}`);
     }
+  }
+
+  /**
+   * A way to type a colleague's message into this agent now: only between its turns, never into a
+   * question it is asking, and not while you are typing there yourself.
+   */
+  typist(agentId: string, approvals: Approvals): ((text: string) => Promise<void>) | undefined {
+    const agent = this.store.get(agentId);
+    const t = agent?.terminalId ? this.all.get(agent.terminalId) : undefined;
+    if (!agent || !t || t.exited || t.prompt || agent.blocked || approvals.has(agentId)) return undefined;
+    // A placeholder row has no session yet, so there is no prompt to type into for certain.
+    if (agentId.startsWith('term:') && (agent.source === 'claude' || agent.source === 'codex')) return undefined;
+    if (agent.status !== 'waiting' && agent.status !== 'idle') return undefined;
+    if (Date.now() - t.lastTyped < TYPING_PAUSE_MS) return undefined;
+    return (text) => t.send(text);
   }
 
   stopAll(): void {

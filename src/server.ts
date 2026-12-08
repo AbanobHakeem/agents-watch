@@ -20,7 +20,8 @@ import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
 import { Approvals } from './core/approvals.ts';
 import { ChartError, type Company } from './core/company.ts';
-import { callTool } from './core/company-calls.ts';
+import { companyCall } from './core/company-service.ts';
+import type { Bus } from './core/bus.ts';
 import type { Devices } from './core/devices.ts';
 import { handleHook } from './core/hook-handler.ts';
 import { STAGES, type Stage } from './core/roles.ts';
@@ -59,6 +60,7 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/complete.js': { file: 'complete.js', type: 'text/javascript; charset=utf-8' },
   '/tree.js': { file: 'tree.js', type: 'text/javascript; charset=utf-8' },
   '/chart.js': { file: 'chart.js', type: 'text/javascript; charset=utf-8' },
+  '/threads.js': { file: 'threads.js', type: 'text/javascript; charset=utf-8' },
   '/notify.js': { file: 'notify.js', type: 'text/javascript; charset=utf-8' },
   '/phone.js': { file: 'phone.js', type: 'text/javascript; charset=utf-8' },
   '/terminal.js': { file: 'terminal.js', type: 'text/javascript; charset=utf-8' },
@@ -113,6 +115,8 @@ export interface ServerOptions {
   openWindow?: (link: string) => void;
   /** Roles and reporting lines. Without it there is no company. */
   company?: Company;
+  /** Messages between agents. */
+  bus?: Bus;
   /** Which agent a call to the company tools came from. */
   identify?: (pid: number, thread?: string) => string | undefined;
 }
@@ -532,8 +536,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (onTerminal) {
       const terminal = terminals.get(onTerminal[1]!);
       if (!terminal) return send(res, 404, { error: 'no such terminal' });
-      if (onTerminal[2] === 'input') terminal.write(text('data') ?? '');
-      else terminal.resize(size('cols') ?? 100, size('rows') ?? 30);
+      if (onTerminal[2] === 'input') {
+        terminal.lastTyped = Date.now();
+        terminal.write(text('data') ?? '');
+      } else terminal.resize(size('cols') ?? 100, size('rows') ?? 30);
       return send(res, 200, {});
     }
 
@@ -591,11 +597,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         await new Promise((resolve) => setTimeout(resolve, IDENTIFY_EVERY_MS));
         caller = opts.identify?.(pid as number, thread);
       }
-      return send(res, 200, callTool(name, args, caller, store, chart));
+      const gone = new AbortController();
+      res.on('close', () => gone.abort());
+      const answer = await companyCall(name, args, caller, { store, company: chart, bus: opts.bus, approvals }, gone.signal);
+      if (res.destroyed) return;
+      return send(res, 200, answer);
     }
 
     if (admin) return send(res, 403, { error: 'change the chart from the AgentWatch page' });
     try {
+      if (pathname === '/api/company/pause') {
+        if (!opts.bus) return send(res, 404, { error: 'not found' });
+        if (typeof body.paused !== 'boolean') return send(res, 400, { error: 'paused must be true or false' });
+        opts.bus.setPaused(body.paused);
+        return send(res, 200, {});
+      }
       if (pathname === '/api/company/manager') {
         const node = text('node');
         const manager = body.manager === null ? undefined : text('manager');
@@ -660,6 +676,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     write('snapshot', store.list());
     write('approvals', approvals.list());
     write('models', store.models);
+    const onThreads = () => write('threads', opts.bus!.snapshot());
+    if (opts.bus) {
+      onThreads();
+      opts.bus.on('change', onThreads);
+    }
     const onCompany = () => write('company', opts.company!.snapshot());
     if (opts.company) {
       onCompany();
@@ -690,10 +711,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       store.off('event', onEvent);
       store.off('models', onModels);
       opts.company?.off('change', onCompany);
+      opts.bus?.off('change', onThreads);
       opts.tasks?.off('change', onTasks);
       approvals.off('change', onApprovals);
       // With no page open, hand Claude's questions back to Claude.
-      if (--watchers === 0) approvals.withdrawWhere((a) => !a.terminalId);
+      if (--watchers === 0) approvals.withdrawWhere((a) => !a.terminalId && !a.company);
     });
   }
 

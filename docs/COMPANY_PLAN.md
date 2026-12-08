@@ -12,7 +12,7 @@ The one thing every tool has in common is **MCP**. Claude Code, Codex and Antigr
 
 Sending a request is the same for every vendor: the agent calls a tool. **Getting a message to an agent is the hard part, and it differs per vendor.** Most of this plan is about that part.
 
-**Status:** step C1 is built: the chart, set by talking to agents or from the Chart view. Messaging, shared memory and the rest are not.
+**Status:** steps C1 and C2 are built: the chart, and messages between agents with their guardrails. Shared memory and the rest are not.
 
 ## What it looks like
 
@@ -54,7 +54,7 @@ The same changes can be made on the page without typing: drag one agent onto ano
 
 Kept in `~/.agentwatch/company.json`: for each role its title, description, holder (or vacant), who it reports to, and its history of holders. Agents without a role can still report to someone.
 
-**Who may talk to whom follows the chart as it is at that moment:** an agent's manager, its direct reports and its peers. You can widen it for one agent ("you may talk to anyone"), which is also a chart change, so only you can make it.
+**Who may talk to whom depends on whose words the agent is acting on.** In a turn you started it may message anyone, so "ask that one about…" works before any line is drawn. While acting on a colleague's message it may only message its manager, its direct reports and its peers, or reply in the same thread.
 
 ### 2. Who is calling: identity without configuration
 
@@ -73,7 +73,7 @@ Each agent gets the company tools through a small stdio MCP program, `aw mcp`, t
 | Tool | What it does |
 |---|---|
 | `whoami()` | Your role, its description, your manager, your reports, and what is waiting for you |
-| `colleagues()` | Every agent: name, tool, project, role, manager, status, and whether you may talk to it |
+| `colleagues()` | Every agent: name, tool, project, role, manager and status |
 | `take_role(title, charter?)`, `leave_role()` | Take or drop a role. Takes effect only if you asked for it (see above) |
 | `report_to(agent or none)` | Change who you report to. Same rule |
 | `hand_over(role, agent)` | Pass your role to another agent. Same rule |
@@ -135,7 +135,7 @@ The existing local-model proxy stays for other harnesses that talk to Ollama.
 
 - **No endless loops.** Each thread has a hop limit (default 12 messages) and a cost ceiling. When it hits either, it stops and asks you.
 - **Rate limits** per agent, so one agent cannot flood another.
-- **Who may talk to whom** follows the chart as it stands, and only you can change the chart: a change asked for by a colleague waits for your approval.
+- **Who may talk to whom** is the chart once agents are talking among themselves (see above), and only you can change the chart: a change asked for by a colleague waits for your approval.
 - **Pause the company**: one switch that holds all delivery between agents, while you can still talk to each agent directly.
 - **Everything is visible.** Every message between agents shows on the page and on the phone, and you can step into any thread.
 - **Cross-project actions.** An agent in one project can ask about another, but never gets tools that act in another project's folder.

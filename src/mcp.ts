@@ -10,7 +10,8 @@ import { COMPANY_INSTRUCTIONS, COMPANY_TOOLS } from './core/company-tools.ts';
 import { readServiceFile } from './platform/runtime.ts';
 
 const PROTOCOL_VERSIONS = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
-const CALL_TIMEOUT_MS = 30_000;
+/** Longer than the longest a question waits for its answer. */
+const CALL_TIMEOUT_MS = 90_000;
 
 type Id = string | number;
 interface Message {
