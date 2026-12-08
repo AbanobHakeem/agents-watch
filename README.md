@@ -56,6 +56,8 @@ Open the link it prints. Agents you already have running appear on their own. To
 
 ## Reading the page
 
+The first time you open it, a short tour points at each button in turn; press **Next** to move on, or **Skip**. The first time you open an agent, it does the same for that panel. **?** in the header shows it again.
+
 The page opens on an office: one room per repository, with a robot for each agent. Each tool has its own colour and head. The header switches between **World** (the office), **Watch** (the office at night on a wall of ice) and **Cards** (a plain list).
 
 | The robot | It means |

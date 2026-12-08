@@ -74,6 +74,8 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
   '/memory.js': { file: 'memory.js', type: 'text/javascript; charset=utf-8' },
   '/notify.js': { file: 'notify.js', type: 'text/javascript; charset=utf-8' },
   '/phone.js': { file: 'phone.js', type: 'text/javascript; charset=utf-8' },
+  '/tour.js': { file: 'tour.js', type: 'text/javascript; charset=utf-8' },
+  '/icon.svg': { file: 'icon.svg', type: 'image/svg+xml' },
   '/terminal.js': { file: 'terminal.js', type: 'text/javascript; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
   '/vendor/xterm.js': { file: vendor('@xterm/xterm', 'lib/xterm.js'), type: 'text/javascript; charset=utf-8' },

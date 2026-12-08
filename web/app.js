@@ -6,6 +6,7 @@ import { agentsToAnnounce } from './notify.js';
 import { setUpPhoneDialog } from './phone.js';
 import { nameOf, stateOf } from './state.js';
 import { openTerminal } from './terminal.js';
+import { createTour } from './tour.js';
 import { buildTree } from './tree.js';
 import { chartForest, isMember, nodeLabel, renderChart } from './chart.js';
 import { renderThreads } from './threads.js';
@@ -19,6 +20,8 @@ import { VOICE_LANGUAGES, canDictate, canRead, createDictation, readingAloud, se
 const STAGES = ['spec', 'plan', 'implement', 'test', 'review', 'merge', 'merged'];
 const GATE_FRESH_MS = 7 * 24 * 60 * 60_000;
 const GROUP_KEY = 'aw-group';
+/** The first time, the loading screen stays long enough to be seen. */
+const FIRST_SPLASH_MS = 1800;
 const LAYOUT_KEY = 'aw-layout';
 const DEVICE_KEY = 'aw-device';
 /** Only the phone listener is served over HTTPS. */
@@ -1318,8 +1321,30 @@ function select(id) {
     detailEl.classList.add('opening');
   }
   if (id) void loadHistory(id);
+  if (opening) tour.panelOpened();
 }
 const detailEl = document.getElementById('detail');
+const tour = createTour();
+
+/** Fade the loading screen away. Safe to call again: it is only there once. */
+function hideSplash() {
+  const splash = document.getElementById('splash');
+  if (!splash || splash.classList.contains('done')) return;
+  splash.classList.add('done');
+  setTimeout(() => splash.remove(), 400);
+}
+
+/** The first agents have arrived: show the page and, the first time, what its buttons do. */
+let ready = false;
+function pageReady() {
+  if (ready) return;
+  ready = true;
+  const wait = tour.firstTime ? Math.max(0, FIRST_SPLASH_MS - performance.now()) : 0;
+  setTimeout(() => {
+    hideSplash();
+    setTimeout(() => tour.start(), 450);
+  }, wait);
+}
 
 listEl.addEventListener('click', (e) => {
   const node = e.target.closest('.node');
@@ -1545,6 +1570,7 @@ function connect() {
   source.addEventListener('error', async () => {
     connEl.textContent = 'reconnecting…';
     connEl.classList.remove('live');
+    hideSplash();
     if (!onPhone) return;
     // Removed on the computer: forget the token and say so, instead of retrying for ever.
     const res = await fetch('/api/agents', { headers: { Authorization: `Bearer ${token}` } }).catch(() => undefined);
@@ -1561,6 +1587,7 @@ function connect() {
     if (selectedId && !agents.has(selectedId)) select(undefined);
     else if (selectedId) select(selectedId);
     else render();
+    pageReady();
   });
   source.addEventListener('agent', (e) => {
     const a = JSON.parse(e.data);
@@ -1648,14 +1675,19 @@ function showNotPaired() {
   document.getElementById('list').hidden = true;
   document.getElementById('not-paired').hidden = false;
   connEl.textContent = 'not connected';
+  hideSplash();
 }
 
 document.getElementById('empty-icons').append(...['claude', 'codex', 'antigravity', 'local'].map(avatar));
+
+const tourButton = document.getElementById('tour-open');
+tourButton.addEventListener('click', () => tour.replay());
 
 // Scanning a new code while the page is open only changes the part after "#".
 if (onPhone) addEventListener('hashchange', () => location.reload());
 token = onPhone ? await pairPhone() : readToken();
 if (token) {
+  tourButton.hidden = false;
   connect();
   // Starting agents, notifications and pairing stay on the computer.
   if (!onPhone) {
@@ -1672,4 +1704,5 @@ if (token) {
 } else {
   document.getElementById('no-token').hidden = false;
   connEl.textContent = 'not connected';
+  hideSplash();
 }

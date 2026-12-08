@@ -11,6 +11,12 @@
   <script src="/app.js" type="module"></script>
 </head>
 <body>
+  <div id="splash" role="status">
+    <img src="/icon.svg" alt="" width="96" height="96">
+    <p>Opening AgentWatch…</p>
+    <div class="splash-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+  </div>
+
   <header>
     <h1>AgentWatch</h1>
     <span id="connection" class="conn">connecting…</span>
@@ -30,6 +36,7 @@
     <button id="group-by" type="button" aria-pressed="false">Group by task</button>
     <button id="notify" type="button" aria-pressed="false" hidden>Notifications: off</button>
     <button id="new-agent" type="button" hidden>+ New agent</button>
+    <button id="tour-open" type="button" title="Show what the buttons do" aria-label="Show what the buttons do" hidden>?</button>
   </header>
 
   <p id="not-paired" class="notice" hidden>

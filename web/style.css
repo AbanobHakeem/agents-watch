@@ -751,3 +751,41 @@ select.pill { width: auto; padding: 3px 8px; }
 #errand[hidden] { display: none; }
 #ask-form textarea { width: 100%; resize: vertical; }
 #ask-form button[type="submit"] { background: var(--turn); border-color: var(--turn); color: #fff; font-weight: 600; }
+
+/* The loading screen, until the first agents arrive. */
+:root:not([data-theme]) #splash { background: Canvas; color: CanvasText; color-scheme: light dark; }
+#splash {
+  position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: var(--bg); color: var(--fg);
+  transition: opacity 0.35s, visibility 0.35s;
+  /* If the page's script never runs, it must not cover the page for ever. */
+  animation: splash-give-up 0s 15s forwards;
+}
+#splash.done { opacity: 0; visibility: hidden; }
+#splash img { animation: splash-bob 1.4s ease-in-out infinite; }
+#splash p { margin: 6px 0 0; font-weight: 600; }
+.splash-dots { display: flex; gap: 6px; }
+.splash-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--turn); animation: splash-dot 1s ease-in-out infinite; }
+.splash-dots span:nth-child(2) { animation-delay: 0.15s; }
+.splash-dots span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes splash-bob { 50% { transform: translateY(-8px); } }
+@keyframes splash-dot { 0%, 60%, 100% { opacity: 0.3; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-5px); } }
+@keyframes splash-give-up { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) {
+  #splash { animation: splash-give-up 0s 15s forwards !important; }
+}
+
+/* The tour: everything is shaded except the button being explained. */
+dialog.tour { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: hidden; }
+dialog.tour::backdrop { background: transparent; }
+.tour-spot { position: absolute; border-radius: 10px; box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.55); pointer-events: none; transition: left 0.25s, top 0.25s, width 0.25s, height 0.25s; }
+.tour-spot.pointing { outline: 2px solid var(--turn); }
+.tour-card { position: absolute; width: min(320px, calc(100vw - 24px)); padding: 14px 16px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 50px -16px rgb(0 0 0 / 0.5); }
+.tour-card h2 { margin: 2px 0 6px; font-size: 16px; }
+.tour-card p { margin: 0; }
+.tour-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.tour-actions .tour-skip { margin-inline-end: auto; }
+.tour-actions .tour-next { background: var(--turn); border-color: var(--turn); color: #fff; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) {
+  .tour-spot, #splash { transition: none; }
+}
