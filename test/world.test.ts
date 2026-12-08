@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 // @ts-expect-error plain JavaScript served to the browser
-import { layoutRoom, placeOf, pointFor } from '../web/world-logic.js';
+import { layoutMeeting, layoutRoom, MEETING_MS, meetingsNow, placeOf, pointFor } from '../web/world-logic.js';
 // @ts-expect-error plain JavaScript served to the browser
 import { stateOf } from '../web/state.js';
 
@@ -32,4 +32,31 @@ test('everyone gets a desk, and the room grows with them', () => {
   const a = pointFor({ station: 'coffee' }, 0, small, 0);
   const b = pointFor({ station: 'coffee' }, 1, small, 1);
   assert.notEqual(a.x, b.x);
+});
+
+test('two agents meet for a while after one is given what the other said', () => {
+  const at = '2026-12-08T10:00:00.000Z';
+  const now = Date.parse(at) + 1000;
+  const message = (from: string, to: string | undefined, text = 'hi') => ({ fromAgent: from, text, ...(to && { delivered: { agent: to, at } }) });
+  const thread = (...messages: object[]) => ({ messages });
+  const everyone = () => true;
+
+  const [first] = meetingsNow([thread(message('b', 'a', 'question'))], everyone, now);
+  assert.deepEqual([first.left, first.right, first.speaker, first.text], ['a', 'b', 'b', 'question']);
+  // The answer swaps who speaks, not where they sit.
+  const [answered] = meetingsNow([thread(message('b', 'a'), message('a', 'b', 'yes'))], everyone, now);
+  assert.deepEqual([answered.left, answered.speaker], ['a', 'a']);
+
+  assert.deepEqual(meetingsNow([thread(message('a', undefined))], everyone, now), [], 'not arrived yet');
+  assert.deepEqual(meetingsNow([thread(message('a', 'b'))], everyone, now + MEETING_MS), [], 'over');
+  assert.deepEqual(meetingsNow([thread(message('a', 'b'))], (id: string) => id !== 'b', now), [], 'one cannot come');
+  assert.equal(meetingsNow([thread(message('a', 'b')), thread(message('c', 'a')), thread(message('c', 'd'))], everyone, now).length, 2, 'one table each');
+});
+
+test('the meeting room seats two at each table and grows by rows', () => {
+  const one = layoutMeeting(1);
+  assert.equal(one.tables[0].x, 50);
+  assert.ok(one.seats[0][0].x < 50 && one.seats[0][1].x > 50);
+  const three = layoutMeeting(3);
+  assert.ok(three.height > one.height && three.tables[2].y > three.tables[0].y);
 });

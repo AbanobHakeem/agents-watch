@@ -79,7 +79,7 @@ export function resolve(query: string, store: Store, company: Company): Node {
   const q = query.trim().replace(/^["“']|["”']$/g, '');
   const lower = q.toLowerCase();
   if (!q) throw new ChartError('say who');
-  const role = company.roleByTitle(q);
+  const role = company.roleByTitle(q) ?? company.role(lower);
   if (role) return roleNode(role.id);
   const all = members(store);
   const exact = all.find((a) => a.id.toLowerCase() === lower);

@@ -2,6 +2,7 @@
 // These formats are internal to Claude Code and change between versions:
 // anything not understood is skipped, never thrown.
 
+import { wokenFor } from '../core/notices.ts';
 import type { EventKind, Status, TokenTotals } from '../core/types.ts';
 import { baseName, oneLine, reply } from './text.ts';
 
@@ -132,7 +133,10 @@ export function parseTranscriptLine(line: string): ParsedLine | undefined {
   if (d.type === 'user' && !d.isMeta) {
     const content = d.message?.content;
     const human = d.origin?.kind === 'human' ? { human: true } : {};
-    if (typeof content === 'string') {
+    const woken = d.origin?.kind === 'task-notification' && typeof content === 'string' ? wokenFor(content) : undefined;
+    if (woken !== undefined) {
+      out.events.push(woken ? { kind: 'user', summary: oneLine(`From the page, ask a colleague: ${woken}`) } : { kind: 'tool_call', summary: 'Woken by AgentWatch: a colleague wrote' });
+    } else if (typeof content === 'string') {
       if (content.trim()) out.events.push({ kind: 'user', summary: oneLine(content), ...human });
     } else if (Array.isArray(content)) {
       for (const b of content as Block[]) {

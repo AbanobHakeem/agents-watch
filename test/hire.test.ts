@@ -73,6 +73,12 @@ test('nobody is hired over an agent that is still working in the role', async ()
   assert.equal((await post('/api/terminals', { command: 'claude', cwd: dir, position: { title: '  ' } })).status, 400);
 });
 
+test('Ask… speaks as you, so only the page may use it', async () => {
+  const ask = { to: 'role:reviewer', question: 'ok?' };
+  assert.equal((await post('/api/agents/claude%3Anew/ask', ask, ADMIN)).status, 403);
+  assert.equal((await post('/api/agents/claude%3Anew/ask', ask)).status, 404, 'this service has no messages');
+});
+
 test('only you can let a message wake a role', async () => {
   assert.equal((await post('/api/company/roles/reviewer/resume', { on: true }, ADMIN)).status, 403);
   assert.equal((await post('/api/company/roles/reviewer/resume', { on: true })).status, 200);

@@ -11,6 +11,7 @@ import { chartForest, isMember, nodeLabel, renderChart } from './chart.js';
 import { renderThreads } from './threads.js';
 import { createMemoryView } from './memory.js';
 import { createWorld } from './world.js';
+import { meetingsNow } from './world-logic.js';
 import { matchCommands, slashQuery } from './complete.js';
 import { play, setSoundsOn, soundForChange, soundsOn, unlockSounds } from './sounds.js';
 import { VOICE_LANGUAGES, canDictate, canRead, createDictation, readingAloud, setReadingAloud, setVoiceLanguage, speak, stopSpeaking, voiceLanguage } from './voice.js';
@@ -49,7 +50,8 @@ let tasksSeen = false;
 /** Roles and reporting lines. */
 let company = { roles: [], reportsTo: {} };
 /** Messages between agents. */
-let conversations = { paused: false, threads: [] };
+let conversations = { paused: false, threads: [], errands: [], listening: [] };
+let meetingTimer;
 /** Set while a card is being dragged in the chart, so redrawing does not drop it. */
 let draggingInChart = false;
 let chartError = '';
@@ -330,7 +332,7 @@ function render() {
   memoryEl.hidden = layout !== 'memory';
   worldEl.dataset.skin = layout;
   // In the office everyone is shown: collapsing is for the cards.
-  if (inOffice()) world.render(buildTree(shown, new Set(), groupBy), { selectedId, unread });
+  if (inOffice()) world.render(buildTree(shown, new Set(), groupBy), { selectedId, unread, meetings: meetings(shown) });
   else if (layout === 'cards') arrange(listEl, groups.map(groupSection));
   else if (layout === 'chart' && !draggingInChart) drawChart(shown);
   if (focused?.isConnected && listEl.contains(focused) && focused !== document.activeElement) focused.focus();
@@ -339,6 +341,16 @@ function render() {
   renderSummary(shown);
   renderDetailHead();
   soundChanges(shown);
+}
+
+/** Who is talking now, and a redraw for when the first of those meetings breaks up. */
+function meetings(shown) {
+  const free = new Set(shown.filter((a) => a.status !== 'finished' && !a.blocked).map((a) => a.id));
+  const now = meetingsNow(conversations.threads, (id) => free.has(id));
+  clearTimeout(meetingTimer);
+  if (now.length) meetingTimer = setTimeout(render, Math.min(...now.map((m) => m.until)) - Date.now() + 50);
+  const roleOf = (id) => company.roles.find((r) => r.holder === id)?.title;
+  return now.map((m) => ({ ...m, roles: [roleOf(m.left), roleOf(m.right)] }));
 }
 
 // Changes to memory are for the computer; the phone may read it.
@@ -686,7 +698,65 @@ function cannotSend(a) {
   return '';
 }
 
+// "Ask…": have the open agent ask a colleague something.
+const askButton = document.getElementById('ask-open');
+const askDialog = document.getElementById('ask-dialog');
+const askError = document.getElementById('ask-error');
+const askTo = document.getElementById('ask-to');
+const askQuestion = document.getElementById('ask-question');
+const errandLine = document.getElementById('errand');
+let askingFor;
+
+const canAsk = (a) => isMember(a) && ['claude', 'codex'].includes(a.source) && !a.id.startsWith('term:') && a.status !== 'finished' && !a.terminalExited;
+
+function renderAsk(a) {
+  askButton.hidden = !canAsk(a);
+  const errand = conversations.errands.find((e) => e.agent === a.id);
+  errandLine.hidden = !errand;
+  if (!errand) return;
+  const node = chartForest([...agents.values()], company).nodes.get(errand.to);
+  setText(errandLine.querySelector('span'), `Will ask ${node?.role?.title ?? (node ? nodeLabel(node, nameOf) : 'a colleague')} when its turn ends.`);
+}
+
+askButton.addEventListener('click', () => {
+  const a = agents.get(selectedId);
+  if (!a) return;
+  const mine = nodeOfAgent(a.id);
+  const nodes = [...chartForest([...agents.values()], company).nodes.values()]
+    // Roles, filled or not, and whoever else is at work.
+    .filter((n) => n.key !== mine && (n.role || n.agent.status !== 'finished'));
+  if (!nodes.length) {
+    hintEl.dataset.error = 'There is nobody else to ask yet.';
+    return renderDetailHead();
+  }
+  askingFor = a.id;
+  setText(document.getElementById('ask-title'), `Have ${nameOf(a)} ask a colleague`);
+  askTo.replaceChildren(...nodes.sort((x, y) => Number(!x.role) - Number(!y.role)).map((n) => new Option(nodeLabel(n, nameOf), n.key)));
+  askQuestion.value = '';
+  askError.textContent = '';
+  askDialog.showModal();
+  askQuestion.focus();
+});
+document.getElementById('ask-cancel').addEventListener('click', () => askDialog.close());
+document.getElementById('ask-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await post(`/api/agents/${encodeURIComponent(askingFor)}/ask`, { to: askTo.value, question: askQuestion.value });
+    askDialog.close();
+    delete hintEl.dataset.error;
+  } catch (err) {
+    askError.textContent = err.message;
+  }
+});
+askQuestion.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) document.getElementById('ask-form').requestSubmit();
+});
+errandLine.querySelector('button').addEventListener('click', () => {
+  if (selectedId) void post(`/api/agents/${encodeURIComponent(selectedId)}/ask`, { cancel: true }).catch(() => {});
+});
+
 function renderControls(a) {
+  renderAsk(a);
   const owned = !!a.terminalId && !a.terminalExited;
   const reason = cannotSend(a);
   messageEl.disabled = sendButton.disabled = dictateButton.disabled = !!reason;

@@ -264,6 +264,8 @@ main { display: flex; align-items: flex-start; gap: 20px; padding: 8px 20px 24px
 /* Robots gathered at the wall would cover each other's names: theirs show on hover. */
 .person.small .tag, .person:is([data-pose="off"], [data-pose="busy"], [data-pose="stand"], [data-pose="sleep"]) .tag { display: none; }
 .person:is(:hover, :focus-visible, .selected) .tag { display: block; max-width: 34cqw; z-index: 2; }
+/* At the table you need to know who is who. */
+.room.meeting .person .tag { display: block; max-width: 17cqw; }
 .bubble {
   position: absolute; display: none; place-items: center; left: 70%; bottom: calc(100% + 3.6cqw);
   min-width: 3.8cqw; height: 3.8cqw; padding: 0 0.8cqw; border-radius: 1.9cqw 1.9cqw 1.9cqw 0.4cqw;
@@ -283,6 +285,8 @@ main { display: flex; align-items: flex-start; gap: 20px; padding: 8px 20px 24px
   opacity: 0; pointer-events: none;
 }
 .speech.show { animation: speak 3.2s ease-out; }
+/* In the meeting room the words stay up as long as the meeting does, over two lines. */
+.speech.hold { opacity: 1; white-space: normal; width: max-content; max-width: 24cqw; text-align: center; }
 .person:has(.bubble:not(:empty)) .speech { bottom: calc(100% + 8.6cqw); }
 
 @keyframes step { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
@@ -741,3 +745,8 @@ select.pill { width: auto; padding: 3px 8px; }
 .memory-search { width: 100%; margin-bottom: 12px; }
 .memory-list textarea { width: 100%; resize: vertical; margin-bottom: 6px; }
 .memory-actions { display: flex; gap: 4px; margin-top: 6px; }
+
+#errand { display: flex; align-items: center; gap: 8px; }
+#errand[hidden] { display: none; }
+#ask-form textarea { width: 100%; resize: vertical; }
+#ask-form button[type="submit"] { background: var(--turn); border-color: var(--turn); color: #fff; font-weight: 600; }

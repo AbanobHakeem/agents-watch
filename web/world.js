@@ -2,7 +2,7 @@
 // work is. All agent text goes through textContent. The robots and furniture are our own design.
 
 import { nameOf, stateOf } from './state.js';
-import { layoutRoom, placeOf, pointFor, WALL } from './world-logic.js';
+import { layoutMeeting, layoutRoom, placeOf, pointFor, WALL } from './world-logic.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 /** Room units walked per second. */
@@ -150,6 +150,21 @@ function desk() {
   });
 }
 
+function table() {
+  return prop(64, 30, 'table', (s) => {
+    rect(s, 22, 0, 8, 9, 3, 'cup');
+    rect(s, 36, 3, 12, 6, 2, 'lid');
+    ellipse(s, 32, 12, 32, 6, 'wood');
+    ellipse(s, 32, 11, 28, 3.5, 'shine');
+    rect(s, 29, 16, 6, 12, 2, 'leg');
+    ellipse(s, 32, 28, 14, 2.5, 'wood-dark');
+  });
+}
+
+/** The meeting room has a door to come in by, and little else. */
+const MEETING_PROPS = ['door', 'board', 'window', 'plant'];
+const MEETING = 'meeting room';
+
 const BOOKS = ['#ff8a7a', '#7aa8ff', '#ffc65c', '#6fd3a8', '#b48cff', '#ff9ccf'];
 
 const PROPS = [
@@ -244,7 +259,7 @@ export function createWorld(container, { onSelect, sourceLabel }) {
 
   let roomCount = 0;
 
-  function room(key) {
+  function room(key, only) {
     let r = rooms.get(key);
     if (r) return r;
     const el = document.createElement('section');
@@ -258,7 +273,7 @@ export function createWorld(container, { onSelect, sourceLabel }) {
     count.className = 'count';
     sign.append(name, count);
     floor.append(sign);
-    const props = PROPS.map(([width, height, cls, x, y, drawIt]) => {
+    const props = PROPS.filter(([, , cls]) => !only || only.includes(cls)).map(([width, height, cls, x, y, drawIt]) => {
       const svg = prop(width, height, cls, drawIt);
       floor.append(svg);
       return { svg, x, y };
@@ -297,7 +312,8 @@ export function createWorld(container, { onSelect, sourceLabel }) {
     return p;
   }
 
-  function walk(p, r, to) {
+  /** `faceLeft` is which way to look once there; left out, the way it was walking. */
+  function walk(p, r, to, faceLeft) {
     clearTimeout(p.arrive);
     if (p.room !== r) {
       // A new arrival comes in through the door.
@@ -324,6 +340,7 @@ export function createWorld(container, { onSelect, sourceLabel }) {
     p.height = r.height;
     p.arrive = setTimeout(() => {
       p.el.classList.remove('walking');
+      if (faceLeft !== undefined) p.el.classList.toggle('facing-left', faceLeft);
       p.el.style.zIndex = String(Math.round(to.y * 10));
     }, seconds * 1000);
   }
@@ -336,10 +353,81 @@ export function createWorld(container, { onSelect, sourceLabel }) {
     p.speech.classList.add('show');
   }
 
-  function render(groups, { selectedId, unread }) {
+  /** Size a room and put its furniture back where it belongs. */
+  function fit(r, height) {
+    if (r.height === height) return;
+    r.height = height;
+    r.floor.style.aspectRatio = `100 / ${height}`;
+    r.floor.style.setProperty('--wall-line', `${(WALL / height) * 100}%`);
+    for (const { svg, x, y } of r.props) place(svg, x, y, height);
+  }
+
+  /** Everything about a robot that does not depend on where it stands. */
+  function dress(a, depth, { selectedId, unread }) {
+    const news = unread.get(a.id);
+    const state = stateOf(a, news);
+    const p = person(a);
+    const { el } = p;
+    el.classList.remove('leaving');
+    el.dataset.state = state.name;
+    el.classList.toggle('small', depth > 0);
+    el.classList.toggle('selected', a.id === selectedId);
+    const title = nameOf(a);
+    p.tag.textContent = title;
+    const label = `${sourceLabel(a.source)}: ${title}. ${state.label}${a.lastAction ? `. ${a.lastAction}` : ''}`;
+    el.setAttribute('aria-label', label);
+    el.title = label;
+    const bubble = state.badge === 'new' ? String(news.count > 9 ? '9+' : news.count) : { ask: '?', error: '!', turn: '…', idle: 'z' }[state.badge] ?? '';
+    p.bubble.textContent = bubble;
+    p.bubble.className = `bubble ${state.badge ?? ''}`;
+    return { p, state };
+  }
+
+  /** Those talking with each other leave their desks for a table, and say what was said. */
+  function holdMeetings(meetings, here, seen) {
+    const r = room(MEETING, MEETING_PROPS);
+    r.el.classList.add('meeting');
+    if (container.firstChild !== r.el) container.prepend(r.el);
+    r.name.textContent = 'Meeting room';
+    r.count.textContent = '';
+    r.el.title = 'Agents talking with each other';
+    const layout = layoutMeeting(meetings.length);
+    fit(r, layout.height);
+    while (r.desks.length < meetings.length) {
+      const t = table();
+      r.floor.append(t);
+      r.desks.push(t);
+    }
+    while (r.desks.length > meetings.length) r.desks.pop().remove();
+
+    meetings.forEach(({ left, right, speaker, text, roles = [] }, i) => {
+      place(r.desks[i], layout.tables[i].x, layout.tables[i].y + 1, layout.height);
+      [left, right].forEach((id, side) => {
+        const { agent: a, depth } = here.get(id);
+        const { p } = dress(a, depth, seen);
+        // Its role says more here than the name of its task.
+        if (roles[side]) p.tag.textContent = roles[side];
+        p.el.dataset.pose = 'stand';
+        p.speech.classList.remove('show');
+        p.speech.classList.toggle('hold', id === speaker);
+        if (id === speaker) p.speech.textContent = text.length > 46 ? `${text.slice(0, 45)}…` : text;
+        // Its own news is not announced from the table.
+        p.lastAction = a.lastAction;
+        walk(p, r, layout.seats[i][side], side === 1);
+      });
+    });
+  }
+
+  function render(groups, { selectedId, unread, meetings = [] }) {
+    const seen = { selectedId, unread };
     const seenRooms = new Set();
     const seenPeople = new Set();
-    groups.forEach((group, order) => {
+    const here = new Map(groups.flatMap((g) => g.rows).map((row) => [row.agent.id, row]));
+    const talks = meetings.filter((m) => here.has(m.left) && here.has(m.right));
+    const away = new Set(talks.flatMap((m) => [m.left, m.right]));
+    const first = talks.length ? 1 : 0;
+    groups.forEach((group, i) => {
+      const order = first + i;
       const r = room(group.key);
       seenRooms.add(group.key);
       if (container.children[order] !== r.el) container.insertBefore(r.el, container.children[order] ?? null);
@@ -348,12 +436,7 @@ export function createWorld(container, { onSelect, sourceLabel }) {
       r.el.title = group.key.replace('\n', ' · ');
 
       const layout = layoutRoom(group.rows.length);
-      if (r.height !== layout.height) {
-        r.height = layout.height;
-        r.floor.style.aspectRatio = `100 / ${layout.height}`;
-        r.floor.style.setProperty('--wall-line', `${(WALL / layout.height) * 100}%`);
-        for (const { svg, x, y } of r.props) place(svg, x, y, layout.height);
-      }
+      fit(r, layout.height);
       while (r.desks.length < layout.desks.length) {
         const d = desk();
         r.floor.append(d);
@@ -365,26 +448,16 @@ export function createWorld(container, { onSelect, sourceLabel }) {
       const slots = {};
       group.rows.forEach(({ agent: a, depth }, i) => {
         seenPeople.add(a.id);
-        const news = unread.get(a.id);
-        const state = stateOf(a, news);
+        if (away.has(a.id)) {
+          // Its desk stays empty until it is back.
+          r.desks[i]?.classList.remove('on', 'busy');
+          return;
+        }
+        const { p, state } = dress(a, depth, seen);
         const spot = placeOf(a, state);
         const slot = (slots[spot.station] = (slots[spot.station] ?? -1) + 1);
-        const p = person(a);
-        const { el } = p;
-        el.classList.remove('leaving');
-        el.dataset.state = state.name;
-        el.dataset.pose = spot.pose;
-        el.classList.toggle('small', depth > 0);
-        el.classList.toggle('selected', a.id === selectedId);
-        const title = nameOf(a);
-        p.tag.textContent = title;
-        const label = `${sourceLabel(a.source)}: ${title}. ${state.label}${a.lastAction ? `. ${a.lastAction}` : ''}`;
-        el.setAttribute('aria-label', label);
-        el.title = label;
-
-        const bubble = state.badge === 'new' ? String(news.count > 9 ? '9+' : news.count) : { ask: '?', error: '!', turn: '…', idle: 'z' }[state.badge] ?? '';
-        p.bubble.textContent = bubble;
-        p.bubble.className = `bubble ${state.badge ?? ''}`;
+        p.el.dataset.pose = spot.pose;
+        p.speech.classList.remove('hold');
 
         r.desks[i]?.classList.toggle('on', spot.pose === 'type');
         r.desks[i]?.classList.toggle('busy', state.name === 'working');
@@ -396,6 +469,11 @@ export function createWorld(container, { onSelect, sourceLabel }) {
         }
       });
     });
+
+    if (talks.length) {
+      seenRooms.add(MEETING);
+      holdMeetings(talks, here, seen);
+    }
 
     for (const [id, p] of people) {
       if (seenPeople.has(id) || p.el.classList.contains('leaving')) continue;

@@ -121,6 +121,10 @@ Only you can hire or switch waking on. Agents cannot start other agents.
 
 Tell an agent "ask the CTO whether the invoice API can take a currency field" and it sends the question. The answer comes back to it, and the whole conversation shows under **Conversations** in the Chart view.
 
+You can also do it from the page: open an agent, press **Ask…**, pick a colleague and write the question. The agent is asked to put it to them in its own words, with what they need to know from its work. This reaches Claude Code and Codex agents the same ways a message does (below); if a busy agent cannot take it yet, the panel says it is waiting, and you can cancel.
+
+In the office (**World** and **Watch**), two agents leave their desks for the meeting room when one is given what the other said.
+
 A message reaches the other agent when its turn ends, never in the middle of one. How depends on the agent:
 
 | The other agent | The message |

@@ -96,8 +96,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
           </button>
         </div>
+        <p id="errand" class="sub" role="status" hidden><span></span> <button type="button" class="pill">Cancel</button></p>
         <p id="hint" class="sub" role="status"></p>
         <div class="toolbar">
+          <button id="ask-open" class="pill" type="button" title="Have this agent ask a colleague something">Ask…</button>
           <button id="interrupt" class="pill" type="button" title="Press Escape in its terminal">Interrupt</button>
           <button id="read-aloud" class="pill" type="button" aria-pressed="false" title="Read this agent's replies out loud">Read replies</button>
           <select id="voice-lang" class="pill" aria-label="Language you speak"></select>
@@ -130,6 +132,24 @@
     </div>
     <p id="phone-error" class="error" role="alert"></p>
     <div class="actions"><button type="button" id="phone-close">Close</button></div>
+  </dialog>
+
+  <dialog id="ask-dialog">
+    <form id="ask-form">
+      <h2 id="ask-title">Ask a colleague</h2>
+      <label>Who
+        <select name="to" id="ask-to" required></select>
+      </label>
+      <label>What should it ask?
+        <textarea name="question" id="ask-question" rows="3" maxlength="2000" dir="auto" required></textarea>
+      </label>
+      <p class="sub">It asks in its own words, adding what the other needs to know. The answer comes back to it.</p>
+      <p id="ask-error" class="error" role="alert"></p>
+      <div class="actions">
+        <button type="submit">Send</button>
+        <button type="button" id="ask-cancel">Cancel</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="new-dialog">

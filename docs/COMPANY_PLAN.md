@@ -12,7 +12,7 @@ The one thing every tool has in common is **MCP**. Claude Code, Codex and Antigr
 
 Sending a request is the same for every vendor: the agent calls a tool. **Getting a message to an agent is the hard part, and it differs per vendor.** Most of this plan is about that part.
 
-**Status:** steps C1 to C4 are built: the chart, messages between agents with their guardrails, shared memory (without work-log digests, which are C8), delivery to Claude and Codex sessions started anywhere, hiring, and bringing back the holder of a role. The rest is not.
+**Status:** steps C1 to C5 are built: the chart, messages between agents with their guardrails, shared memory (without work-log digests, which are C8), delivery to Claude and Codex sessions started anywhere, hiring, bringing back the holder of a role, **Ask…** on the page and the meeting room in the office. The rest is not.
 
 ## What it looks like
 
@@ -152,10 +152,10 @@ The existing local-model proxy stays for other harnesses that talk to Ollama.
 ## The page
 
 - **Org chart view** beside World, Watch and Cards: agents as cards, lines for who reports to whom, vacant roles shown greyed out. It redraws live as you tell agents their roles. Drag one agent onto another to make it report there; agents with no manager sit in a loose row at the bottom.
-- **Ask…** on every agent: pick a colleague and write what to ask. This is the "click an agent, tell it to ask that one" from the brief. It sends the agent an instruction like "Ask the CTO: …"; the agent itself then uses `ask`, so the question carries its own context.
+- **Ask…** on every Claude Code and Codex agent: pick a colleague and write what to ask. This is the "click an agent, tell it to ask that one" from the brief. It sends the agent an instruction like "Ask the CTO: …"; the agent itself then uses `ask`, so the question carries its own context. The instruction is typed into a terminal of ours, queued with `codex queue`, or passed by the waiting Claude hook, saying that you typed it on the page (checked with Claude Code 2.1.339: Haiku and Sonnet both acted on it). Only the page's token can send it, and it names the colleague by an id, never by a name an agent chose.
 - **Threads panel:** every conversation between agents, live, with its hop count and cost.
 - **Memory view:** read, search, edit, pin.
-- **In the office:** robots walk to a meeting table when they talk, with a speech line showing the message.
+- **In the office:** robots walk to a meeting table when they talk, with a speech line showing the message. The meeting room appears for as long as someone is in it, since colleagues often sit in different projects' rooms.
 
 ## Build order
 

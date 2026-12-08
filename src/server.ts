@@ -26,6 +26,7 @@ import { startNotes } from './core/briefing.ts';
 import { MemoryError, type Memory } from './core/memory.ts';
 import { repoRoot } from './platform/repo.ts';
 import type { Devices } from './core/devices.ts';
+import { isSubagent } from './core/company-calls.ts';
 import { handleHook } from './core/hook-handler.ts';
 import { STAGES, type Stage } from './core/roles.ts';
 import type { Tasks } from './core/tasks.ts';
@@ -48,6 +49,7 @@ const IDENTIFY_WAIT_MS = 8_000;
 const IDENTIFY_EVERY_MS = 250;
 /** Agents the page offers under "New agent". */
 const PRESETS = ['claude', 'codex'];
+const MAX_QUESTION = 2000;
 /**
  * The first thing a hired agent is told. It is fixed text, so nothing an agent wrote (a role's title
  * or description) is ever put on a command line: the agent reads those with its tools.
@@ -82,7 +84,7 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
 
 /** What a paired phone may do. Everything else is refused, whatever is added later. */
 const PHONE_GET = /^\/api\/(stream|attention|company|agents|agents\/[^/]+\/(events|plan))$/;
-const PHONE_POST = /^\/api\/(push|approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop|name|remove)|tasks)$/;
+const PHONE_POST = /^\/api\/(push|approvals\/[0-9a-f]+|agents\/[^/]+\/(message|interrupt|stop|name|remove|ask)|tasks)$/;
 
 export interface PhoneOptions {
   /** A private network address of this computer. */
@@ -496,6 +498,32 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       else if (agent.status !== 'finished' && agent.pid) opts.stopExternal?.(agent);
       const removed = opts.remembered ? opts.remembered.remove(agent.id) : store.dismissWithChildren(agent.id);
       return send(res, 200, { removed });
+    }
+
+    // "Ask…": have this agent ask a colleague something.
+    const asking = pathname.match(/^\/api\/agents\/([^/]+)\/ask$/);
+    if (asking) {
+      // It speaks as you, so never with the token agents can read.
+      if (admin) return send(res, 403, { error: 'ask from the AgentWatch page' });
+      if (!opts.bus) return send(res, 404, { error: 'not found' });
+      const agent = store.get(decodeURIComponent(asking[1]!));
+      if (!agent) return send(res, 404, { error: 'no such agent' });
+      if (body.cancel === true) {
+        opts.bus.dropErrand(agent.id);
+        return send(res, 200, {});
+      }
+      const question = typeof body.question === 'string' ? cleanMessage(body.question) : '';
+      if (typeof body.to !== 'string' || !question) return send(res, 400, { error: 'say who to ask and what' });
+      if (question.length > MAX_QUESTION) return send(res, 400, { error: `keep the question under ${MAX_QUESTION} characters` });
+      if (isSubagent(agent)) return send(res, 409, { error: 'subagents answer only to the agent that started them' });
+      try {
+        opts.bus.askThrough(agent.id, body.to, question);
+      } catch (err) {
+        if (err instanceof ChartError) return send(res, 409, { error: err.message });
+        throw err;
+      }
+      const waiting = opts.bus.snapshot().errands.some((e) => e.agent === agent.id);
+      return send(res, 200, { waiting });
     }
 
     // Moving a session that was started elsewhere into a terminal AgentWatch owns, so it can be messaged.

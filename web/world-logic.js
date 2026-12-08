@@ -64,3 +64,46 @@ export function pointFor(place, deskIndex, layout, slot) {
   const step = place.station === 'couch' ? [0, -6, 6, -12, 12][slot % 5] : SPREAD[slot % SPREAD.length];
   return { x: base.x + step, y: base.y };
 }
+
+/** How long two agents stay at the table after one of them is given the other's message. */
+export const MEETING_MS = 15_000;
+
+/**
+ * Who is talking with whom right now: the latest message of each conversation that has arrived, for a
+ * little while. `present(id)` says whether an agent can leave its room. An agent sits at one table.
+ */
+export function meetingsNow(threads, present, now = Date.now()) {
+  const recent = [];
+  for (const thread of threads) {
+    const m = thread.messages.findLast((x) => x.delivered);
+    if (!m) continue;
+    const speaker = m.fromAgent;
+    const listener = m.delivered.agent;
+    const until = Date.parse(m.delivered.at) + MEETING_MS;
+    // The seats follow the ids, so the two do not swap places when the other answers.
+    const [left, right] = [speaker, listener].sort();
+    if (until > now) recent.push({ left, right, speaker, text: m.text, until });
+  }
+  const seated = new Set();
+  return recent
+    .sort((a, b) => b.until - a.until)
+    .filter(({ left, right }) => {
+      if (left === right || seated.has(left) || seated.has(right) || !present(left) || !present(right)) return false;
+      seated.add(left).add(right);
+      return true;
+    })
+    .sort((a, b) => a.left.localeCompare(b.left));
+}
+
+/** The meeting room: up to two tables side by side, more in further rows. */
+export function layoutMeeting(count) {
+  const tables = Array.from({ length: count }, (_, i) => ({
+    x: count === 1 ? 50 : i % 2 ? 72 : 28,
+    y: DESK_TOP + Math.floor(i / 2) * DESK_GAP,
+  }));
+  return {
+    height: DESK_TOP + (Math.max(1, Math.ceil(count / 2)) - 1) * DESK_GAP + 9,
+    tables,
+    seats: tables.map(({ x, y }) => [{ x: x - 9, y: y - 0.6 }, { x: x + 9, y: y - 0.6 }]),
+  };
+}

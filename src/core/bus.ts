@@ -6,6 +6,9 @@
 // that is listening (a hook) is told there is mail and reads it from its inbox. Both also between
 // turns. Otherwise it waits until the agent looks.
 //
+// The same ways in carry an errand: something you ask one agent to do from the page, such as asking
+// a colleague a question. That is your word, not a colleague's.
+//
 // An agent that has been given a colleague's message is in a "colleague turn" until you say
 // something to it again. In such a turn it may only message along the chain, and may not change
 // the chart without your yes.
@@ -16,6 +19,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Approvals } from './approvals.ts';
 import { ChartError, type Company, type Node } from './company.ts';
+import { shortId } from './company-calls.ts';
+import { ERRAND_PREFACE, errandText, MAIL_NOTICE } from './notices.ts';
 import type { Store } from './store.ts';
 import type { AgentEvent } from './types.ts';
 
@@ -64,6 +69,10 @@ export interface Thread {
 export interface BusSnapshot {
   paused: boolean;
   threads: Thread[];
+  /** What you asked from the page that its agent has not been given yet. */
+  errands: Array<{ agent: string; to: Node }>;
+  /** Agents with a hook waiting, which will be woken when their turn is over. */
+  listening: string[];
 }
 
 export interface BusOptions {
@@ -93,10 +102,11 @@ export class Bus extends EventEmitter<{ change: [] }> {
   private settling = new Map<string, number>();
   /** Threads whose asker is waiting in the tool call for the answer. */
   private answering = new Map<string, { agent: string; done: (m: Message) => void }>();
-  /** Sessions waiting in a hook to be told there is mail, by agent id. */
   /** When each session was last reopened for mail, so it is not reopened over and over. */
   private resumed = new Map<string, number>();
-  private waitingHooks = new Map<string, (mail: boolean) => void>();
+  /** Sessions waiting in a hook to be woken, by agent id. */
+  private waitingHooks = new Map<string, (notice?: string) => void>();
+  private errands = new Map<string, { to: Node; text: string }>();
   /** Messages whose recipient has been told once, so one it does not read cannot wake it again. */
   private told = new Set<string>();
   private timer?: NodeJS.Timeout;
@@ -125,7 +135,8 @@ export class Bus extends EventEmitter<{ change: [] }> {
   }
 
   snapshot(): BusSnapshot {
-    return { paused: this.paused, threads: [...this.threads.values()] };
+    const errands = [...this.errands].map(([agent, { to }]) => ({ agent, to }));
+    return { paused: this.paused, threads: [...this.threads.values()], errands, listening: [...this.waitingHooks.keys()] };
   }
 
   thread(id: string): Thread | undefined {
@@ -299,23 +310,58 @@ export class Bus extends EventEmitter<{ change: [] }> {
   }
 
   /**
-   * Waits until there is new mail for this agent and its turn is over. Resolves false when it should
-   * stop waiting: its session ended, or a later call for the same agent took its place.
+   * Waits until there is something for this agent and its turn is over, and resolves with what to
+   * tell it. Resolves with nothing when it should stop waiting: its session ended, or a later call
+   * for the same agent took its place.
    */
-  listen(agentId: string, gone?: AbortSignal): Promise<boolean> {
-    this.waitingHooks.get(agentId)?.(false);
-    if (gone?.aborted) return Promise.resolve(false);
+  listen(agentId: string, gone?: AbortSignal): Promise<string | undefined> {
+    this.waitingHooks.get(agentId)?.();
+    if (gone?.aborted) return Promise.resolve(undefined);
     return new Promise((resolve) => {
-      const answer = (mail: boolean) => {
+      const answer = (notice?: string) => {
         gone?.removeEventListener('abort', stop);
         if (this.waitingHooks.get(agentId) === answer) this.waitingHooks.delete(agentId);
-        resolve(mail);
+        resolve(notice);
       };
-      const stop = () => answer(false);
+      const stop = () => answer();
       gone?.addEventListener('abort', stop);
+      const known = this.waitingHooks.has(agentId);
       this.waitingHooks.set(agentId, answer);
+      if (!known) this.emit('change');
       void this.deliver();
     });
+  }
+
+  /** Can something you ask on the page be given to this agent, now or when its turn ends? */
+  reachable(agentId: string): boolean {
+    if (!this.company.atWork(agentId)) return false;
+    return this.ownsTerminal(agentId) || this.waitingHooks.has(agentId) || !!this.options.queue?.(agentId);
+  }
+
+  /** Have this agent ask a colleague something, in its own words. A newer request replaces one not yet given. */
+  askThrough(agentId: string, to: Node, question: string): void {
+    const target = this.current(to);
+    if (!this.company.exists(target)) throw new ChartError('no such colleague');
+    if (target === this.company.nodeOf(agentId)) throw new ChartError('that is the agent itself');
+    if (this.paused) throw new ChartError('messages between agents are paused: resume them first');
+    if (!this.reachable(agentId)) {
+      throw new ChartError('AgentWatch cannot reach this agent from here. Press Continue here, or tell it yourself.');
+    }
+    const who = target.startsWith('role:') ? target.slice('role:'.length) : shortId(target.slice('agent:'.length));
+    this.errands.set(agentId, { to: target, text: errandText(who, question) });
+    this.changed();
+    void this.deliver();
+  }
+
+  dropErrand(agentId: string): void {
+    if (this.errands.delete(agentId)) this.changed();
+  }
+
+  /** The errand is on its way. It is your word, so the agent is no longer answering a colleague. */
+  private handOver(agentId: string): void {
+    this.errands.delete(agentId);
+    this.colleagueTurns.delete(agentId);
+    this.changed();
   }
 
   /** Will this agent hear of this message without anyone's help, or has it just been told? */
@@ -354,14 +400,20 @@ export class Bus extends EventEmitter<{ change: [] }> {
 
   private tellListeners(): void {
     for (const [agentId, answer] of this.waitingHooks) {
-      if (this.store.get(agentId)?.status === 'finished') answer(false);
+      if (this.store.get(agentId)?.status === 'finished') answer();
       // Between turns only, so a colleague never cuts into a task you gave. A session with a
       // terminal of ours has its mail typed in instead.
       if (this.paused || !this.betweenTurns(agentId) || this.ownsTerminal(agentId)) continue;
+      const errand = this.errands.get(agentId);
+      if (errand) {
+        this.handOver(agentId);
+        answer(ERRAND_PREFACE + errand.text);
+        continue;
+      }
       const fresh = this.pendingFor(agentId).filter(({ message }) => !this.told.has(`${message.id} ${agentId}`));
       if (!fresh.length) continue;
       for (const { message } of fresh) this.told.add(`${message.id} ${agentId}`);
-      answer(true);
+      answer(MAIL_NOTICE);
     }
   }
 
@@ -416,6 +468,26 @@ export class Bus extends EventEmitter<{ change: [] }> {
     if (this.paused) return;
     const due: Array<() => Promise<void>> = [];
     const taken = new Set<string>();
+    for (const [agent, errand] of this.errands) {
+      if (!this.company.atWork(agent)) {
+        this.dropErrand(agent);
+        continue;
+      }
+      if ((this.settling.get(agent) ?? 0) > this.now()) continue;
+      const send = this.options.typist?.(agent) ?? (!this.ownsTerminal(agent) && this.betweenTurns(agent) ? this.options.queue?.(agent) : undefined);
+      if (!send) continue;
+      taken.add(agent);
+      this.settling.set(agent, this.now() + SETTLE_MS);
+      this.handOver(agent);
+      due.push(() =>
+        send(errand.text).catch(() => {
+          // Not given: it waits for a later try, unless you have asked something else since.
+          if (!this.errands.has(agent)) this.errands.set(agent, errand);
+          this.settling.set(agent, this.now() + RETRY_MS);
+          this.changed();
+        }),
+      );
+    }
     for (const thread of this.threads.values()) {
       for (const message of thread.messages) {
         if (message.delivered || message.held) continue;
@@ -488,7 +560,8 @@ export class Bus extends EventEmitter<{ change: [] }> {
   private save(): void {
     const file = this.options.file;
     if (!file) return;
-    const data = { ...this.snapshot(), colleagueTurns: Object.fromEntries(this.colleagueTurns) };
+    const { paused, threads } = this.snapshot();
+    const data = { paused, threads, colleagueTurns: Object.fromEntries(this.colleagueTurns) };
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(data), { mode: 0o600 });
     fs.renameSync(`${file}.tmp`, file);

@@ -25,13 +25,6 @@ export interface HookContext {
   staysOpen?: (pid: number) => Promise<boolean>;
 }
 
-/**
- * What wakes a session. It is AgentWatch speaking for your user, so it carries nothing a colleague
- * wrote: that is read from the inbox, labelled as a colleague's.
- */
-export const MAIL_NOTICE =
-  'AgentWatch, which your user set up so their agents can reach each other: a colleague has sent you a message. Read it with the agentwatch inbox tool, and answer with its reply tool if it asks something.';
-
 /** Told again as a session starts, resumes or is compacted, so a role is not forgotten. */
 function roleReminder(session: string, company: Company): object | undefined {
   const role = company.roleOf(`claude:${session}`);
@@ -80,7 +73,8 @@ export async function handleHook(input: any, ctx: HookContext, gone: AbortSignal
   if (event === 'Stop') {
     // This hook runs in the background, and Claude is woken if it answers.
     if (subagent || !ctx.bus || !(await ctx.staysOpen?.(Number(input.aw_pid)))) return undefined;
-    return (await ctx.bus.listen(`claude:${session}`, gone)) ? { wake: MAIL_NOTICE } : undefined;
+    const wake = await ctx.bus.listen(`claude:${session}`, gone);
+    return wake ? { wake } : undefined;
   }
   if (typeof tool !== 'string') return undefined;
   const toolInput = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {};

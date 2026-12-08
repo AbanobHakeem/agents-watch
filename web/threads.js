@@ -25,7 +25,7 @@ export function newestFirst(threads) {
  * `ui` gives: name(nodeKey), recipient(nodeKey) -> agent or undefined, time(iso), and onPause(paused),
  * left out where pausing is not offered.
  */
-export function renderThreads(container, { paused, threads }, ui) {
+export function renderThreads(container, { paused, threads, listening = [] }, ui) {
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -67,7 +67,9 @@ export function renderThreads(container, { paused, threads }, ui) {
       const row = el('div', 'message-row');
       row.append(el('span', 'sub', `${ui.name(m.from)} → ${ui.name(m.to)} · ${ui.time(m.at)}`), el('p', 'message-text', m.text));
       const recipient = ui.recipient(m.to);
-      const why = undelivered(m, { paused, recipient, canType: !!recipient?.terminalId && !recipient.terminalExited });
+      // Typed into our terminal, woken by its hook, or queued by Codex.
+      const reached = recipient && ((recipient.terminalId && !recipient.terminalExited) || listening.includes(recipient.id) || recipient.source === 'codex');
+      const why = undelivered(m, { paused, recipient, canType: !!reached });
       if (why) row.append(el('span', 'sub waiting-note', why));
       card.append(row);
     }
