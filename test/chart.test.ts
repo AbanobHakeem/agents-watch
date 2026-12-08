@@ -35,6 +35,7 @@ test('says why a message has not arrived, and lists the newest conversation firs
   assert.equal(undelivered({ delivered: {} }, state), '');
   assert.match(undelivered({}, state), /inbox/);
   assert.match(undelivered({}, { ...state, canType: true }), /turn to end/);
+  assert.match(undelivered({}, { ...state, atTurnEnd: true }), /next turn ends/);
   assert.match(undelivered({}, { ...state, recipient: undefined }), /nobody/);
   assert.match(undelivered({}, { ...state, paused: true }), /paused/);
   assert.match(undelivered({ held: true }, state), /your answer/);

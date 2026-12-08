@@ -2,6 +2,7 @@
 // defensively: an unrecognised line or value is skipped, never an error.
 
 import { fileURLToPath } from 'node:url';
+import { MCP_NAME } from '../platform/company-mcp.ts';
 import type { ParsedEvent } from './claude-parse.ts';
 import { baseName, oneLine, reply } from './text.ts';
 
@@ -13,6 +14,34 @@ export interface ParsedStep {
   turnOpen?: boolean;
   /** It put a question to the user and is waiting for the answer. */
   asking?: boolean;
+  /** The model answered: any call to a tool before this has been dealt with. */
+  planned?: boolean;
+  /** Its calls to AgentWatch's company tools, which is how a call is traced back to it. */
+  calls?: Array<{ tool: string; args: string }>;
+}
+
+/** One writing of the same arguments, whatever order their keys are in. */
+export function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (!value || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  const entries = Object.entries(value).sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+}
+
+function companyCalls(calls: any[]): NonNullable<ParsedStep['calls']> {
+  return calls
+    .filter((c) => c.name === 'call_mcp_tool' && arg(c.args, 'ServerName') === MCP_NAME)
+    .map((c) => {
+      let given: unknown = c.args?.Arguments;
+      if (typeof given === 'string') {
+        try {
+          given = JSON.parse(given);
+        } catch {
+          // Kept as text: it then only matches by the tool's name.
+        }
+      }
+      return { tool: arg(c.args, 'ToolName'), args: canonical(given ?? {}) };
+    });
 }
 
 /** Tool arguments are mostly JSON strings holding JSON: `"\"/a/b\""`. */
@@ -71,13 +100,17 @@ export function parseStep(line: string): ParsedStep | undefined {
     out.turnOpen = true;
     if (request) {
       out.prompt = oneLine(request, 100);
-      out.events.push({ kind: 'user', summary: oneLine(request) });
+      // Only what you typed comes wrapped this way.
+      out.events.push({ kind: 'user', summary: oneLine(request), ...(content.includes('<USER_REQUEST>') && { human: true }) });
     }
   } else if (d.type === 'PLANNER_RESPONSE') {
     const calls: any[] = Array.isArray(d.tool_calls) ? d.tool_calls.filter((c: any) => typeof c?.name === 'string') : [];
     if (typeof d.thinking === 'string' && d.thinking.trim()) out.events.push({ kind: 'thinking', summary: oneLine(d.thinking) });
     if (content.trim()) out.events.push(reply(content));
     for (const call of calls) out.events.push({ kind: 'tool_call', summary: oneLine(describeCall(call.name, call.args)) });
+    out.planned = true;
+    const mine = companyCalls(calls);
+    if (mine.length) out.calls = mine;
     // A reply with nothing left to do ends the turn, and so does a question for the user.
     out.asking = calls.some((c) => c.name === 'ask_question');
     out.turnOpen = calls.length > 0 && !out.asking;

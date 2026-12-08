@@ -5,7 +5,7 @@ import { CodexAdapter } from './adapters/codex.ts';
 import { LocalProxy } from './adapters/local.ts';
 import { Approvals } from './core/approvals.ts';
 import { Company } from './core/company.ts';
-import { identifyCaller, label } from './core/company-calls.ts';
+import { identifyCaller, label, underAntigravity } from './core/company-calls.ts';
 import { Bus } from './core/bus.ts';
 import { localBrief, notesFor } from './core/briefing.ts';
 import { companyCall } from './core/company-service.ts';
@@ -19,6 +19,7 @@ import { Store } from './core/store.ts';
 import { Tasks } from './core/tasks.ts';
 import { Terminals } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
+import { antigravityStatus } from './platform/antigravity-config.ts';
 import { certificateFor } from './platform/certificate.ts';
 import { hooksInstalled } from './platform/claude-hooks.ts';
 import { codexQueue } from './platform/codex-queue.ts';
@@ -47,8 +48,10 @@ const remembered = new Remembered(store, path.join(dataDir, 'agents.json'));
 const terminals = new Terminals(store, undefined, approvals);
 const company = new Company(store, path.join(dataDir, 'company.json'));
 /** The company tools find their caller from the process that started `aw mcp`, or its Codex thread. */
-const identify = (pid: number, thread?: string) => {
-  const caller = identifyCaller(pid, scanner, store, terminals.list(), thread);
+const identify = async (pid: number, thread?: string, call?: { name: string; args: unknown }) => {
+  let caller = identifyCaller(pid, scanner, store, terminals.list(), thread);
+  // Antigravity's conversations share a process, so its calls are traced through their transcripts.
+  if (!caller && !thread && call && underAntigravity(pid, scanner, agentSourceOf)) caller = await antigravity.callerOf(call.name, call.args);
   // A hired agent asks who it is at once: give it its role before answering.
   if (caller) terminals.adopt(scanner);
   return caller;
@@ -72,6 +75,12 @@ function resume(agentId: string): boolean {
   }
   return true;
 }
+let hookSeen = { at: 0, installed: false };
+/** Looked at now and then, so installing it takes effect without a restart. */
+function antigravityHook(): boolean {
+  if (Date.now() - hookSeen.at > 10_000) hookSeen = { at: Date.now(), installed: antigravityStatus().hook };
+  return hookSeen.installed;
+}
 const bus = new Bus(store, company, {
   resume,
   context: (message, reader) => (memory ? notesFor(memory, message, store.get(reader)) : ''),
@@ -80,6 +89,7 @@ const bus = new Bus(store, company, {
   label: (node) => label(node, store, company),
   queue: codexQueue(paths.codex.root),
   hosts: (agentId) => runner.has(agentId),
+  antigravityHook,
   typist: (agentId) => (runner.has(agentId) ? runner.typist(agentId) : terminals.typist(agentId, approvals)),
 });
 withdrawAnswered(store, approvals);

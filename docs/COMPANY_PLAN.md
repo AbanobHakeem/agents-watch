@@ -12,7 +12,7 @@ The one thing every tool has in common is **MCP**. Claude Code, Codex and Antigr
 
 Sending a request is the same for every vendor: the agent calls a tool. **Getting a message to an agent is the hard part, and it differs per vendor.** Most of this plan is about that part.
 
-**Status:** steps C1 to C6 are built: the chart, messages between agents with their guardrails, shared memory (without work-log digests, which are C8), delivery to Claude and Codex sessions started anywhere, hiring, bringing back the holder of a role, **Ask…** on the page, the meeting room in the office, and agents AgentWatch runs on Ollama (tried against a stand-in model; a real one is not yet checked). The rest is not.
+**Status:** steps C1 to C7 are built: the chart, messages between agents with their guardrails, shared memory (without work-log digests, which are C8), delivery to Claude and Codex sessions started anywhere, hiring, bringing back the holder of a role, **Ask…** on the page, the meeting room in the office, agents AgentWatch runs on Ollama (tried against a stand-in model; a real one is not yet checked), and the Antigravity IDE (built to its bundled documentation and tried against a stand-in; not yet inside the IDE). The rest is not.
 
 ## What it looks like
 
@@ -65,7 +65,7 @@ Each agent gets the company tools through a small stdio MCP program, `aw mcp`, t
 | Claude Code started by AgentWatch | `--mcp-config` on the command line |
 | Any other Claude Code session | One user-level MCP entry, installed like the hooks (`aw company install`) |
 | Codex | `-c mcp_servers.company...` when AgentWatch starts it; a `~/.codex/config.toml` entry otherwise |
-| Antigravity | An entry in its MCP config. Its conversations have no process of their own, so you tell it which agent it is once, in its first call (`whoami` asks) |
+| Antigravity | An entry in `~/.gemini/config/mcp_config.json`. Its conversations have no process of their own, but each call is written into the conversation's transcript with its arguments, which identifies the caller |
 | Ollama | Not needed: AgentWatch runs the agent and the tools are built in (see below) |
 
 ### 3. The tools every agent gets
@@ -98,7 +98,7 @@ From the most to the least direct:
 | Codex in a terminal AgentWatch owns | Typed into the terminal | Queued until the turn ends |
 | Codex started elsewhere | `codex queue --thread <id> --message …`, while its lock file says the session is open | No |
 | Finished Codex session | Reopened in an owned terminal, only for a role you let a message wake | n/a |
-| Antigravity | No input from outside. Messages wait in its inbox; the company tools tell it "you have N messages" whenever it calls any of them, and the page tells you to nudge it | No |
+| Antigravity IDE | Its `Stop` hook is answered with "go on" and a notice as a turn ends. An idle one cannot be woken; messages wait | No |
 | Ollama agent run by AgentWatch | Added to its conversation directly | No: between turns, like the others |
 
 The `Stop` hook is the important one: it lets the whole company reach Claude sessions you did not start through AgentWatch.
@@ -167,7 +167,7 @@ The existing local-model proxy stays for other harnesses that talk to Ollama.
 | C4 | Reach the rest: Claude `Stop` / `PostToolUse` / `SessionStart` hooks, `codex queue`, resume the last holder of a role, **Hire** button that starts an agent straight into a role | 2–3 days |
 | C5 | Ask… from the page, and the office meeting animation | 1–2 days |
 | C6 | Ollama runner: tool loop, company tools, approval rules for its file and shell tools | 3–4 days |
-| C7 | Antigravity: MCP config, telling it who it is, inbox nudges. Check whether its `agy` command line can take a message | open-ended |
+| C7 | Antigravity: MCP config, finding out which conversation is calling, a hook that delivers as a turn ends | open-ended |
 | C8 | Work-log digests with a cheap model; managers may hire, opt-in | 2–3 days |
 
 After C2 and C3, a Claude manager can already talk to a Codex CTO if both were started through AgentWatch, and they share memory. C4 removes "started through AgentWatch". C6 and C7 bring in the other two vendors.
@@ -176,7 +176,7 @@ After C2 and C3, a Claude manager can already talk to a Codex CTO if both were s
 
 - **Hook behaviour can change.** Waking a session relies on `asyncRewake`, so the hooks are only added to the Claude Code version they were tested on or newer.
 - **`codex queue` is new.** Checked with Codex 0.174 against a stand-in model, with a session open in another terminal. A session open in an IDE extension is untested.
-- **Antigravity has no way in from outside.** It can call the company, but it can only be messaged when it next calls a company tool or you nudge it. It is the weakest member until it has a command line or an API.
+- **Antigravity cannot be woken.** Its hooks run only while a turn is under way. Its command line, `agy`, documents `agy -p … --conversation <id>`, which could deliver to an idle conversation, but it was not installed here and is untested.
 - **Agents trusting each other too much.** A message from a colleague is still untrusted text. The briefing labels it, and no agent gets another's approvals, but an agent can still be talked into doing something. Approval rules stay the real line of defence.
 - **Cost.** A thread between two top-tier models can get expensive quickly. The cost ceiling per thread is not optional.
 - **Memory going stale or wrong.** Entries keep their author and date, `recall` shows both, and you can edit or delete them. Digests are off by default.

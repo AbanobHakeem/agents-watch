@@ -5,12 +5,13 @@ const SHOWN_THREADS = 20;
 const SHOWN_MESSAGES = 8;
 
 /** Why a message has not arrived, in words for you. '' once it has. */
-export function undelivered(message, { paused, recipient, canType }) {
+export function undelivered(message, { paused, recipient, canType, atTurnEnd }) {
   if (message.delivered) return '';
   if (message.held) return 'Held: waiting for your answer above';
   if (paused) return 'Waiting: messages are paused';
   if (!recipient) return 'Waiting: nobody is working there';
   if (canType) return 'Waiting for its turn to end';
+  if (atTurnEnd) return 'In its inbox: it is told when its next turn ends';
   return 'In its inbox: tell it to check its inbox';
 }
 
@@ -25,7 +26,7 @@ export function newestFirst(threads) {
  * `ui` gives: name(nodeKey), recipient(nodeKey) -> agent or undefined, time(iso), and onPause(paused),
  * left out where pausing is not offered.
  */
-export function renderThreads(container, { paused, threads, listening = [] }, ui) {
+export function renderThreads(container, { paused, threads, listening = [], antigravity = false }, ui) {
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -69,7 +70,7 @@ export function renderThreads(container, { paused, threads, listening = [] }, ui
       const recipient = ui.recipient(m.to);
       // Typed into our terminal, woken by its hook, or queued by Codex.
       const reached = recipient && ((recipient.terminalId && !recipient.terminalExited) || listening.includes(recipient.id) || recipient.source === 'codex' || recipient.hosted);
-      const why = undelivered(m, { paused, recipient, canType: !!reached });
+      const why = undelivered(m, { paused, recipient, canType: !!reached, atTurnEnd: antigravity && recipient?.source === 'antigravity' });
       if (why) row.append(el('span', 'sub waiting-note', why));
       card.append(row);
     }

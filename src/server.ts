@@ -135,7 +135,7 @@ export interface ServerOptions {
   /** Agents run here on local models. */
   local?: LocalAgents;
   /** Which agent a call to the company tools came from. */
-  identify?: (pid: number, thread?: string) => string | undefined;
+  identify?: (pid: number, thread?: string, call?: { name: string; args: unknown }) => string | undefined | Promise<string | undefined>;
   /** Does this Claude process stay open between turns, so that it can be woken? */
   staysOpen?: (pid: number) => Promise<boolean>;
 }
@@ -703,11 +703,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!name || !Number.isInteger(pid)) return send(res, 400, { error: 'name and pid are required' });
       const args = body.arguments && typeof body.arguments === 'object' ? (body.arguments as Record<string, unknown>) : {};
       const thread = text('thread');
-      let caller = opts.identify?.(pid as number, thread);
+      const call = { name, args };
+      let caller = await opts.identify?.(pid as number, thread, call);
       // A new session's first call can arrive before its tool has written the file we read.
       for (let waited = 0; !caller && waited < IDENTIFY_WAIT_MS && !res.destroyed; waited += IDENTIFY_EVERY_MS) {
         await new Promise((resolve) => setTimeout(resolve, IDENTIFY_EVERY_MS));
-        caller = opts.identify?.(pid as number, thread);
+        caller = await opts.identify?.(pid as number, thread, call);
       }
       const gone = new AbortController();
       res.on('close', () => gone.abort());

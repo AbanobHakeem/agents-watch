@@ -4,6 +4,7 @@
 
 import http from 'node:http';
 import { COMPANY_HOOKS, hooksInstalled, settingsFile, setHooks } from './platform/claude-hooks.ts';
+import { antigravityPresent, antigravityRoot, antigravityStatus, setAntigravity } from './platform/antigravity-config.ts';
 import { canBeWoken, claudeVersion, companyStatus, MCP_NAME, setCompany, WAKE_SINCE } from './platform/company-mcp.ts';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -25,7 +26,7 @@ const USAGE = `Usage:
   aw ls
   aw attach <terminal id>
   aw hooks install | uninstall | status    approve Claude's actions from the page
-  aw company install | uninstall | status  give Claude Code and Codex the company tools (roles, messages, memory)
+  aw company install | uninstall | status  give Claude Code, Codex and Antigravity the company tools (roles, messages, memory)
   aw mcp                                   the company's MCP server; agents start it themselves
 
 Examples:
@@ -135,6 +136,26 @@ function hooks(action: string | undefined): void {
   console.log(`The previous version is saved as ${file}.before-agentwatch`);
 }
 
+/** Antigravity has no command for this, so its two settings files are edited. */
+function antigravity(action: 'install' | 'uninstall' | 'status'): void {
+  if (!antigravityPresent()) return void console.log('Antigravity: not installed on this computer');
+  try {
+    if (action === 'status') {
+      const has = antigravityStatus();
+      console.log(`Antigravity: ${has.tools ? 'has' : 'does not have'} the company tools; message hook ${has.hook ? 'installed' : 'not installed'}`);
+      return;
+    }
+    setAntigravity(action === 'install');
+    console.log(
+      action === 'install'
+        ? `Antigravity: added the "${MCP_NAME}" MCP server and message hook in ${path.join(antigravityRoot(), 'config')}. Reload its window, or restart it.`
+        : `Antigravity: removed the "${MCP_NAME}" MCP server and message hook`,
+    );
+  } catch (err) {
+    console.log(`Antigravity: ${(err as Error).message}`);
+  }
+}
+
 function company(action: string | undefined): void {
   if (action !== 'install' && action !== 'uninstall' && action !== 'status') fail(USAGE);
   const results = action === 'status' ? companyStatus() : setCompany(action === 'install');
@@ -144,6 +165,7 @@ function company(action: string | undefined): void {
     else if (!r.ok) console.log(`${r.tool}: could not ${action} them:\n  ${r.detail?.replace(/\n/g, '\n  ')}`);
     else console.log(`${r.tool}: ${action === 'install' ? `added the "${MCP_NAME}" MCP server` : `removed the "${MCP_NAME}" MCP server`}`);
   }
+  antigravity(action);
   // The hooks that let a colleague's message reach a Claude session started anywhere.
   const claude = results.find((r) => r.tool === 'Claude Code');
   if (action === 'status') {

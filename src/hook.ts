@@ -4,6 +4,8 @@
 // With the company installed it also runs as a session starts, and in the background as a
 // turn ends (Stop), where it waits for a colleague's message and then wakes Claude.
 //
+// Antigravity runs it too, as a turn ends, to be told of mail. It expects JSON back either way.
+//
 // Whatever goes wrong, it prints nothing and exits 0, which leaves Claude's normal
 // behaviour in place. It must never block tools or approve anything on its own.
 
@@ -11,6 +13,9 @@ import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { sign, signatureMatches } from './platform/hook-signature.ts';
 import { readServiceFile } from './platform/runtime.ts';
+
+const antigravity = process.argv[2] === 'antigravity-stop';
+let answered = false;
 
 const MAX_STRING = 200_000;
 
@@ -32,6 +37,7 @@ async function main(): Promise<void> {
   for await (const chunk of process.stdin) input += chunk;
   // Very large file contents are cut; AgentWatch will not offer to approve what it cannot show.
   const parsed = JSON.parse(input);
+  if (antigravity) parsed.hook_event_name = 'AntigravityStop';
   const stop = parsed.hook_event_name === 'Stop';
   // Which Claude is asking, so a one-shot run is never kept waiting.
   if (stop) parsed.aw_pid = process.ppid;
@@ -66,7 +72,10 @@ async function main(): Promise<void> {
     req.end(body);
   });
   if (!reply) return;
-  if (!stop) return void process.stdout.write(reply);
+  if (!stop) {
+    answered = true;
+    return void process.stdout.write(reply);
+  }
   // Exit code 2 is what wakes Claude; what is written to stderr is what it is told.
   const { wake } = JSON.parse(reply);
   if (typeof wake !== 'string') return;
@@ -74,4 +83,9 @@ async function main(): Promise<void> {
   process.exitCode = 2;
 }
 
-main().catch(() => {});
+main()
+  .catch(() => {})
+  .finally(() => {
+    // Antigravity wants an answer even when there is nothing to say. An empty one lets it stop.
+    if (antigravity && !answered) process.stdout.write('{}');
+  });

@@ -68,6 +68,14 @@ const decided = (behavior: 'allow' | 'deny') => ({
 /** `gone` fires when Claude stops waiting for the hook. */
 export async function handleHook(input: any, ctx: HookContext, gone: AbortSignal): Promise<object | undefined> {
   const { hook_event_name: event, tool_name: tool, session_id: session, agent_id: subagent } = input ?? {};
+  // Antigravity's Stop hook: it may be told to go on, with something to read.
+  if (event === 'AntigravityStop') {
+    const { conversationId, error, terminationReason } = input;
+    // Not after an error or after you stopped it: only when it finished of its own accord.
+    if (typeof conversationId !== 'string' || error || /error|max|cancel|abort|interrupt/i.test(String(terminationReason ?? ''))) return undefined;
+    const reason = ctx.bus?.turnEnded(`antigravity:${conversationId}`);
+    return reason ? { decision: 'continue', reason } : undefined;
+  }
   if (typeof session !== 'string') return undefined;
   if (event === 'SessionStart') return ctx.company && roleReminder(session, ctx.company);
   if (event === 'Stop') {

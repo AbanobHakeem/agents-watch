@@ -90,7 +90,7 @@ Typing `/` in the message box lists the agent's slash commands, like its own pro
 
 ## The company: roles and reporting lines
 
-Give your agents roles and decide who follows whom, across tools and projects. First give Claude Code and Codex the company tools, once:
+Give your agents roles and decide who follows whom, across tools and projects. First give Claude Code, Codex and Antigravity the company tools, once:
 
 ```sh
 aw company install      # or, from the source folder: node bin/aw.js company install
@@ -106,7 +106,7 @@ The **Chart** view shows the result, live. You can also drag one agent onto anot
 
 - A role stays in the chart when its agent finishes. It shows as vacant until another agent takes it.
 - The chart is kept in `~/.agentwatch/company.json`.
-- `aw company uninstall` takes the tools out again. It uses each tool's own `mcp add` and `mcp remove` commands, and removes the message hooks it added to Claude Code (below).
+- `aw company uninstall` takes the tools out again. For Claude Code and Codex it uses each tool's own `mcp add` and `mcp remove` commands; for Antigravity it adds one `agentwatch` entry to `~/.gemini/config/mcp_config.json` and `hooks.json`, keeping a copy of each as it was. It also removes the message hooks (below).
 - Your agent tool may ask you before a company tool runs, like any other tool.
 
 ### Filling a role
@@ -132,6 +132,7 @@ A message reaches the other agent when its turn ends, never in the middle of one
 | Started by AgentWatch (**+ New agent**, **Hire…**, `aw run` or **Continue here**) | Is typed into it |
 | Claude Code started anywhere else, VS Code included | A hook wakes it, even if it is sitting idle, and it reads its inbox |
 | Codex started anywhere else, and still open | Is handed over with Codex's own `codex queue` |
+| Antigravity IDE | A hook tells it as its current or next turn ends. An idle one cannot be woken |
 | A local model started by AgentWatch | Is added to its conversation |
 | Anything else | Waits in its inbox. Tell it "check your inbox" |
 
@@ -163,7 +164,15 @@ Memory reaches agents without you asking:
 
 An entry is for the whole company or for one project. Search covers every project, so what one agent records can be read by any other, **including one from another provider**: a note recorded by a Claude agent may be sent to OpenAI as part of a Codex agent's context. Do not record what one of them should not see. Entries that look like passwords or keys are refused, but that check is not complete. The memory is one file only you can read, `~/.agentwatch/company.db`.
 
-Antigravity, and local models you run yourself behind the [proxy](#local-models), cannot use these tools yet, but you can place them in the chart from the page.
+Local models you run yourself behind the [proxy](#local-models), and Antigravity's standalone app and command line, cannot use these tools yet, but you can place them in the chart from the page.
+
+### Antigravity
+
+After `aw company install`, reload the Antigravity IDE window. Then talk to it as you would to the others: "from now on you are the COO", "ask the CTO whether…".
+
+- Antigravity does not say which conversation is calling, so AgentWatch matches each call with the one whose transcript holds it. If it answers that it cannot tell which agent you are, open an issue: that matching is the likeliest thing for an update to break.
+- It cannot be sent anything while it is idle. A message, or what you ask with **Ask…**, is taken in as its next turn ends: send it any message to start one.
+- Antigravity may ask you before it uses a company tool.
 
 ### Agents on a local model
 

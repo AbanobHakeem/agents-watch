@@ -61,6 +61,17 @@ export function identifyCaller(
   return undefined;
 }
 
+/** Was this process started, however indirectly, by Antigravity? */
+export function underAntigravity(pid: number, tree: ProcessTree & { agents: Map<number, unknown> }, sourceOf: (proc: any) => string | undefined): boolean {
+  const seen = new Set<number>();
+  for (let at: number | undefined = pid; at && !seen.has(at); at = tree.parents.get(at)) {
+    seen.add(at);
+    const proc = tree.agents.get(at);
+    if (proc && sourceOf(proc) === 'antigravity') return true;
+  }
+  return false;
+}
+
 /** A short handle for an id: eight characters of a session's UUID, or the id itself. */
 export function shortId(id: string): string {
   const uuid = id.match(/^[a-z]+:([0-9a-f]{8})-[0-9a-f]{4}-([0-9a-f])[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{4}([0-9a-f]{8})$/i);
@@ -164,7 +175,7 @@ export function callTool(
   if (!me) {
     return {
       isError: true,
-      text: 'AgentWatch could not tell which agent you are. It finds you from your process, so this works for Claude Code and Codex sessions it can see.',
+      text: 'AgentWatch could not tell which agent you are. It finds you from your process, so this works for Claude Code and Codex sessions it can see, and conversations in the Antigravity IDE.',
     };
   }
   const text = (key: string) => (typeof args[key] === 'string' ? (args[key] as string) : '');

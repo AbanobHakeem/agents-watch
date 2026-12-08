@@ -50,7 +50,7 @@ let tasksSeen = false;
 /** Roles and reporting lines. */
 let company = { roles: [], reportsTo: {} };
 /** Messages between agents. */
-let conversations = { paused: false, threads: [], errands: [], listening: [] };
+let conversations = { paused: false, threads: [], errands: [], listening: [], antigravity: false };
 let meetingTimer;
 /** Set while a card is being dragged in the chart, so redrawing does not drop it. */
 let draggingInChart = false;
@@ -709,7 +709,8 @@ const askQuestion = document.getElementById('ask-question');
 const errandLine = document.getElementById('errand');
 let askingFor;
 
-const canAsk = (a) => isMember(a) && (a.hosted || ['claude', 'codex'].includes(a.source)) && !a.id.startsWith('term:') && a.status !== 'finished' && !a.terminalExited;
+const canAsk = (a) =>
+  isMember(a) && (a.hosted || ['claude', 'codex'].includes(a.source) || (a.source === 'antigravity' && conversations.antigravity)) && !a.id.startsWith('term:') && a.status !== 'finished' && !a.terminalExited;
 
 function renderAsk(a) {
   askButton.hidden = !canAsk(a);
@@ -717,7 +718,10 @@ function renderAsk(a) {
   errandLine.hidden = !errand;
   if (!errand) return;
   const node = chartForest([...agents.values()], company).nodes.get(errand.to);
-  setText(errandLine.querySelector('span'), `Will ask ${node?.role?.title ?? (node ? nodeLabel(node, nameOf) : 'a colleague')} when its turn ends.`);
+  const who = node?.role?.title ?? (node ? nodeLabel(node, nameOf) : 'a colleague');
+  // Antigravity cannot be woken: it takes this in as a turn there ends.
+  const when = a.source !== 'antigravity' ? 'when its turn ends.' : 'when its next turn ends. If it is idle, send it any message there.';
+  setText(errandLine.querySelector('span'), `Will ask ${who} ${when}`);
 }
 
 askButton.addEventListener('click', () => {

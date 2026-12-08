@@ -73,6 +73,8 @@ export interface BusSnapshot {
   errands: Array<{ agent: string; to: Node }>;
   /** Agents with a hook waiting, which will be woken when their turn is over. */
   listening: string[];
+  /** Antigravity conversations are told as a turn of theirs ends. */
+  antigravity: boolean;
 }
 
 export interface BusOptions {
@@ -82,6 +84,8 @@ export interface BusOptions {
   typist?: (agentId: string) => ((text: string) => Promise<void>) | undefined;
   /** A way to queue a message for a session open somewhere else, if its tool has one. */
   queue?: (agentId: string) => ((text: string) => Promise<void>) | undefined;
+  /** Is Antigravity's hook installed? It cannot be woken, only told as a turn ends. */
+  antigravityHook?: () => boolean;
   /** Is this an agent AgentWatch runs itself? Its typist then hands it messages. */
   hosts?: (agentId: string) => boolean;
   /** Reopen a finished session, for a role you allowed to be woken by a message. False if it cannot. */
@@ -138,7 +142,8 @@ export class Bus extends EventEmitter<{ change: [] }> {
 
   snapshot(): BusSnapshot {
     const errands = [...this.errands].map(([agent, { to }]) => ({ agent, to }));
-    return { paused: this.paused, threads: [...this.threads.values()], errands, listening: [...this.waitingHooks.keys()] };
+    const antigravity = !!this.options.antigravityHook?.();
+    return { paused: this.paused, threads: [...this.threads.values()], errands, listening: [...this.waitingHooks.keys()], antigravity };
   }
 
   thread(id: string): Thread | undefined {
@@ -337,7 +342,8 @@ export class Bus extends EventEmitter<{ change: [] }> {
   /** Can something you ask on the page be given to this agent, now or when its turn ends? */
   reachable(agentId: string): boolean {
     if (!this.company.atWork(agentId)) return false;
-    return this.feeds(agentId) || this.waitingHooks.has(agentId) || !!this.options.queue?.(agentId);
+    const atTurnEnd = agentId.startsWith('antigravity:') && !!this.options.antigravityHook?.();
+    return this.feeds(agentId) || this.waitingHooks.has(agentId) || atTurnEnd || !!this.options.queue?.(agentId);
   }
 
   /** Have this agent ask a colleague something, in its own words. A newer request replaces one not yet given. */
@@ -347,7 +353,11 @@ export class Bus extends EventEmitter<{ change: [] }> {
     if (target === this.company.nodeOf(agentId)) throw new ChartError('that is the agent itself');
     if (this.paused) throw new ChartError('messages between agents are paused: resume them first');
     if (!this.reachable(agentId)) {
-      throw new ChartError('AgentWatch cannot reach this agent from here. Press Continue here, or tell it yourself.');
+      throw new ChartError(
+        agentId.startsWith('antigravity:')
+          ? 'AgentWatch cannot reach Antigravity yet: run aw company install once.'
+          : 'AgentWatch cannot reach this agent from here. Press Continue here, or tell it yourself.',
+      );
     }
     const who = target.startsWith('role:') ? target.slice('role:'.length) : shortId(target.slice('agent:'.length));
     this.errands.set(agentId, { to: target, text: errandText(who, question) });
@@ -417,11 +427,29 @@ export class Bus extends EventEmitter<{ change: [] }> {
         answer(ERRAND_PREFACE + errand.text);
         continue;
       }
-      const fresh = this.pendingFor(agentId).filter(({ message }) => !this.told.has(`${message.id} ${agentId}`));
-      if (!fresh.length) continue;
-      for (const { message } of fresh) this.told.add(`${message.id} ${agentId}`);
-      answer(MAIL_NOTICE);
+      const notice = this.mailNotice(agentId);
+      if (notice) answer(notice);
     }
+  }
+
+  /**
+   * A turn has ended in a tool whose hook can only answer then and there: what to tell the agent,
+   * if anything. Each message is told of once, so an unread one cannot keep the agent going.
+   */
+  turnEnded(agentId: string): string | undefined {
+    if (this.paused) return undefined;
+    const errand = this.errands.get(agentId);
+    if (errand) {
+      this.handOver(agentId);
+      return ERRAND_PREFACE + errand.text;
+    }
+    return this.mailNotice(agentId);
+  }
+
+  private mailNotice(agentId: string): string | undefined {
+    const fresh = this.pendingFor(agentId).filter(({ message }) => !this.told.has(`${message.id} ${agentId}`));
+    for (const { message } of fresh) this.told.add(`${message.id} ${agentId}`);
+    return fresh.length ? MAIL_NOTICE : undefined;
   }
 
   /** Messages this agent has not been given yet, oldest first. */

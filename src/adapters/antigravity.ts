@@ -15,7 +15,7 @@ import { projectName } from '../platform/paths.ts';
 import { repoRoot } from '../platform/repo.ts';
 import { agentSourceOf, type ProcessScanner } from '../platform/processes.ts';
 import { readSummaries, readWorkspace } from './antigravity-db.ts';
-import { parseStep, parseSummary, type Summary } from './antigravity-parse.ts';
+import { canonical, parseStep, parseSummary, type Summary } from './antigravity-parse.ts';
 import { codexStatus as turnStatus } from './codex-parse.ts';
 import { LineTail } from './tail.ts';
 
@@ -34,7 +34,12 @@ interface Conversation {
   startedAt?: string;
   lastEventAt?: string;
   lastAction?: string;
+  /** Company tool calls it has made that AgentWatch has not received yet. */
+  calls?: Array<{ tool: string; args: string; at: number; claimed?: boolean }>;
 }
+
+/** A call can wait this long, for example while you are asked to allow it. */
+const CALL_MS = 10 * 60_000;
 
 export class AntigravityAdapter {
   private store: Store;
@@ -111,6 +116,10 @@ export class AntigravityAdapter {
     const step = parseStep(line);
     if (!step) return;
     if (step.prompt) state.prompt ??= step.prompt;
+    if (step.planned) {
+      const at = step.time ? Date.parse(step.time) : Date.now();
+      state.calls = step.calls?.map((c) => ({ ...c, at }));
+    }
     if (step.turnOpen !== undefined) {
       state.turnOpen = step.turnOpen;
       state.asking = step.asking;
@@ -125,6 +134,24 @@ export class AntigravityAdapter {
       const time = step.time ?? new Date().toISOString();
       this.store.addEvent({ agentId: `antigravity:${state.id}`, time, ...ev }, { silent: !state.loaded });
     }
+  }
+
+  /**
+   * Which conversation made this call to the company tools. Antigravity does not say, but it
+   * writes each call into the conversation's transcript, with its arguments.
+   */
+  async callerOf(tool: string, args: unknown, now = Date.now()): Promise<string | undefined> {
+    await this.refreshConversations();
+    const wanted = canonical(args ?? {});
+    const open = [...this.conversations.values()].flatMap((c) =>
+      (c.calls ?? []).filter((call) => call.tool === tool && !call.claimed && now - call.at < CALL_MS).map((call) => ({ id: c.id, call })),
+    );
+    const exact = open.filter((o) => o.call.args === wanted);
+    // Written differently, it counts only if there is no one else it could be.
+    const found = exact.length ? exact.sort((a, b) => a.call.at - b.call.at)[0] : open.length === 1 ? open[0] : undefined;
+    if (!found) return undefined;
+    found.call.claimed = true;
+    return `antigravity:${found.id}`;
   }
 
   private refreshSummaries(): void {
