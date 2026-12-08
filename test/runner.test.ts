@@ -48,7 +48,8 @@ async function fakeOllama(t: TestContext) {
 }
 
 function folder(t: TestContext) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aw-run-')));
+  // The native one: on Windows the temp folder can be a short name (RUNNER~1), and the app shows the long one.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'aw-run-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const project = path.join(dir, 'project');
   fs.mkdirSync(project);
