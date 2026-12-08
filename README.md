@@ -22,9 +22,25 @@ Claude Code in one terminal, Codex in another, an Antigravity window, a local mo
 | ![The Watch: a night watch on a wall of ice](docs/images/watch.png) | ![Dark theme, zoomed into a room](docs/images/dark.png) |
 | **The Watch**: the same office as a night watch on a great wall of ice, with robots in black hooded cloaks. | **Dark**, in VS Code's colours. Clicking a robot zooms into its room. |
 
+## Download the app
+
+Get the installer for your computer from the [latest release](https://github.com/AbanobHakeem/agents-watch/releases/latest). It includes everything it needs, Node.js too.
+
+| Your computer | Download |
+|---|---|
+| Windows | `AgentWatch_…_x64-setup.exe` (or the `.msi`) |
+| macOS, Apple silicon (M1 and later) | `AgentWatch_…_aarch64.dmg` |
+| macOS, Intel | `AgentWatch_…_x64.dmg` |
+| Ubuntu, Debian, Mint | `AgentWatch_…_amd64.deb`, then `sudo apt install ./AgentWatch_…_amd64.deb` |
+| Fedora, openSUSE | `AgentWatch-….x86_64.rpm` |
+
+The app is a window with a tray icon: closing the window keeps AgentWatch running in the tray, which shows how many agents need you and notifies you when one asks. **Quit** in the tray menu stops it.
+
+The apps are not code-signed yet. The first time, macOS says it cannot verify the developer: right-click the app, choose **Open**, then **Open** again. Windows may show "Windows protected your PC": choose **More info**, then **Run anyway**.
+
 ## Quick start
 
-Needs Node.js 22.18 or newer. On Linux, installing also needs Python, `make` and a C++ compiler, to build the terminal library.
+To run it from the source instead. Needs Node.js 22.18 or newer. On Linux, installing also needs Python, `make` and a C++ compiler, to build the terminal library.
 
 ```sh
 git clone https://github.com/AbanobHakeem/agents-watch.git
@@ -35,7 +51,7 @@ npm start
 
 Open the link it prints. Agents you already have running appear on their own. To get one you can type to, press **+ New agent** and pick its folder, or run `aw run claude` in a terminal (after `npm link`), or open an existing conversation and press **Continue here**.
 
-**Status:** phase 12 of the [build order](PLAN.md#build-order), plus the office, voice and the Watch. It has been used day to day on Linux. Windows and macOS pass the tests in CI but have not been tried on a real machine; the native desktop and phone apps are not built.
+**Status:** phase 12 of the [build order](PLAN.md#build-order), plus the office, voice and the Watch. It has been used day to day on Linux. Windows and macOS pass the tests in CI but have not been tried on a real machine; the desktop app is built for every system, and the phone apps are not built yet.
 
 ## Reading the page
 
@@ -249,7 +265,10 @@ Then give the agent `http://127.0.0.1:7318` as its server (`http://127.0.0.1:731
 npm test           # unit and end-to-end tests
 npm run typecheck
 npm run dev        # restarts on changes
+npm run desktop    # the desktop app (needs Rust and, on Linux, the WebKitGTK libraries)
 ```
+
+The desktop app is a [Tauri](https://tauri.app) window in `desktop/` that starts the service itself. Pushing a `v*` tag builds the installers for every system and publishes them as a release.
 
 CI runs both on Linux, Windows and macOS. The page is plain HTML and JavaScript with no build step; the service is TypeScript that Node runs directly.
 

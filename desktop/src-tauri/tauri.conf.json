@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AgentWatch",
+  "version": "0.1.0",
+  "identifier": "dev.agentwatch.desktop",
+  "build": {
+    "frontendDist": "../loading",
+    "beforeBuildCommand": "node scripts/bundle-service.mjs"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "AgentWatch",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 720,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "rpm",
+      "nsis",
+      "msi",
+      "dmg",
+      "app"
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "One live view of every AI agent you run",
+    "longDescription": "See what Claude Code, Codex, Antigravity and local models are doing, and message, approve and stop them.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../service/": "service/"
+    }
+  }
+}
