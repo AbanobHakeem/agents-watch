@@ -27,6 +27,7 @@ import { MemoryError, type Memory } from './core/memory.ts';
 import { repoRoot } from './platform/repo.ts';
 import type { Devices } from './core/devices.ts';
 import { isSubagent } from './core/company-calls.ts';
+import { type LocalAgents, RunnerError } from './core/runner.ts';
 import { handleHook } from './core/hook-handler.ts';
 import { STAGES, type Stage } from './core/roles.ts';
 import type { Tasks } from './core/tasks.ts';
@@ -131,6 +132,8 @@ export interface ServerOptions {
   bus?: Bus;
   /** What the company knows. */
   memory?: Memory;
+  /** Agents run here on local models. */
+  local?: LocalAgents;
   /** Which agent a call to the company tools came from. */
   identify?: (pid: number, thread?: string) => string | undefined;
   /** Does this Claude process stay open between turns, so that it can be woken? */
@@ -300,6 +303,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
 
       if (url.pathname === '/api/agents') return send(res, 200, store.list());
+
+      // For the "New agent" dialog. Phones cannot start agents.
+      if (url.pathname === '/api/local' && !fromPhone) {
+        try {
+          return send(res, 200, { models: (await opts.local?.models()) ?? [] });
+        } catch (err) {
+          if (err instanceof RunnerError) return send(res, 200, { models: [], error: err.message });
+          throw err;
+        }
+      }
       if (url.pathname === '/api/company') return send(res, 200, opts.company?.snapshot() ?? { roles: [], reportsTo: {} });
 
       // For the desktop app's tray and the phone app's notifications: how many agents need you right now.
@@ -494,7 +507,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!agent) return send(res, 404, { error: 'no such agent' });
       const terminal = agent.terminalId ? terminals?.get(agent.terminalId) : undefined;
       const live = terminal && !terminal.exited ? terminal : undefined;
-      if (live) live.stop();
+      if (opts.local?.has(agent.id)) opts.local.stop(agent.id);
+      else if (live) live.stop();
       else if (agent.status !== 'finished' && agent.pid) opts.stopExternal?.(agent);
       const removed = opts.remembered ? opts.remembered.remove(agent.id) : store.dismissWithChildren(agent.id);
       return send(res, 200, { removed });
@@ -553,6 +567,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       } catch (err) {
         return send(res, 400, { error: `could not continue it: ${(err as Error).message}` });
       }
+    }
+
+    if (pathname === '/api/local') return startLocal(res, body, admin);
+    const local = pathname.match(/^\/api\/agents\/([^/]+)\/(message|interrupt|stop)$/);
+    if (local && opts.local?.has(decodeURIComponent(local[1]!))) {
+      // What is said here counts as your word, so never with the token agents can read.
+      if (admin) return send(res, 403, { error: 'talk to it from the AgentWatch page' });
+      const id = decodeURIComponent(local[1]!);
+      if (local[2] === 'stop') opts.local.stop(id);
+      else if (local[2] === 'interrupt') opts.local.interrupt(id);
+      else {
+        const message = typeof body.text === 'string' ? cleanMessage(body.text) : '';
+        if (!message) return send(res, 400, { error: 'say something' });
+        try {
+          opts.local.send(id, message);
+        } catch (err) {
+          if (err instanceof RunnerError) return send(res, 409, { error: err.message });
+          throw err;
+        }
+      }
+      return send(res, 200, {});
     }
 
     if (!terminals) return send(res, 404, { error: 'not found' });
@@ -752,6 +787,32 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }
 
+  /** A new agent on a local model, in a folder, and in a role if you gave one. */
+  async function startLocal(res: http.ServerResponse, body: Record<string, unknown>, admin: boolean) {
+    if (admin) return send(res, 403, { error: 'start it from the AgentWatch page' });
+    if (!opts.local) return send(res, 404, { error: 'not found' });
+    const { model, cwd } = body;
+    if (typeof model !== 'string' || !model || typeof cwd !== 'string' || !path.isAbsolute(cwd)) {
+      return send(res, 400, { error: 'model and a full folder path are required' });
+    }
+    const { title, charter } = (body.position ?? {}) as Record<string, unknown>;
+    if (body.position !== undefined) {
+      if (!opts.company) return send(res, 409, { error: 'this AgentWatch has no company' });
+      if (typeof title !== 'string' || !cleanTitle(title)) return send(res, 400, { error: 'a role needs a title' });
+      const role = opts.company.roleByTitle(title);
+      if (role && opts.company.heldNow(role)) return send(res, 409, { error: `${role.title} is held by an agent that is still working` });
+    }
+    try {
+      if (!(await opts.local.models()).includes(model)) return send(res, 409, { error: 'that model is not installed, or cannot use tools' });
+      const agentId = opts.local.start(model, cwd);
+      if (typeof title === 'string') opts.company!.takeRole(agentId, title, typeof charter === 'string' ? charter : undefined, { takeOver: true });
+      return send(res, 201, { agentId });
+    } catch (err) {
+      if (err instanceof RunnerError || err instanceof ChartError) return send(res, 409, { error: err.message });
+      throw err;
+    }
+  }
+
   /** Replay what the terminal has shown, then follow it. */
   function follow(req: http.IncomingMessage, res: http.ServerResponse, terminal: Terminal) {
     res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
@@ -833,7 +894,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       opts.tasks?.off('change', onTasks);
       approvals.off('change', onApprovals);
       // With no page open, hand Claude's questions back to Claude.
-      if (--watchers === 0) approvals.withdrawWhere((a) => !a.terminalId && !a.company);
+      if (--watchers === 0) approvals.withdrawWhere((a) => !a.terminalId && !a.company && !a.waits);
     });
   }
 

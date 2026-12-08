@@ -82,8 +82,10 @@ export interface BusOptions {
   typist?: (agentId: string) => ((text: string) => Promise<void>) | undefined;
   /** A way to queue a message for a session open somewhere else, if its tool has one. */
   queue?: (agentId: string) => ((text: string) => Promise<void>) | undefined;
-  /** Reopen a finished session, for a role you allowed to be woken by a message. */
-  resume?: (agentId: string) => void;
+  /** Is this an agent AgentWatch runs itself? Its typist then hands it messages. */
+  hosts?: (agentId: string) => boolean;
+  /** Reopen a finished session, for a role you allowed to be woken by a message. False if it cannot. */
+  resume?: (agentId: string) => boolean | void;
   /** What shared memory has to say about a message, for its reader. */
   context?: (message: Message, reader: string) => string;
   /** How a node is called, for messages and cards. */
@@ -335,7 +337,7 @@ export class Bus extends EventEmitter<{ change: [] }> {
   /** Can something you ask on the page be given to this agent, now or when its turn ends? */
   reachable(agentId: string): boolean {
     if (!this.company.atWork(agentId)) return false;
-    return this.ownsTerminal(agentId) || this.waitingHooks.has(agentId) || !!this.options.queue?.(agentId);
+    return this.feeds(agentId) || this.waitingHooks.has(agentId) || !!this.options.queue?.(agentId);
   }
 
   /** Have this agent ask a colleague something, in its own words. A newer request replaces one not yet given. */
@@ -366,7 +368,7 @@ export class Bus extends EventEmitter<{ change: [] }> {
 
   /** Will this agent hear of this message without anyone's help, or has it just been told? */
   willHear(message: Message, agentId: string): boolean {
-    if (this.waitingHooks.has(agentId) || this.told.has(`${message.id} ${agentId}`)) return true;
+    if (this.waitingHooks.has(agentId) || this.told.has(`${message.id} ${agentId}`) || this.options.hosts?.(agentId)) return true;
     return !this.ownsTerminal(agentId) && !!this.options.queue?.(agentId);
   }
 
@@ -385,12 +387,17 @@ export class Bus extends EventEmitter<{ change: [] }> {
     if (!holder || !this.store.get(holder) || this.company.atWork(holder)) return;
     if ((this.resumed.get(holder) ?? 0) > this.now()) return;
     this.resumed.set(holder, this.now() + RESUME_EVERY_MS);
-    this.options.resume?.(holder);
+    if (this.options.resume?.(holder) === false) this.resumed.delete(holder);
   }
 
   private ownsTerminal(agentId: string): boolean {
     const agent = this.store.get(agentId);
     return !!agent?.terminalId && !agent.terminalExited;
+  }
+
+  /** Can AgentWatch put text in front of this agent itself? */
+  private feeds(agentId: string): boolean {
+    return this.ownsTerminal(agentId) || !!this.options.hosts?.(agentId);
   }
 
   private betweenTurns(agentId: string): boolean {

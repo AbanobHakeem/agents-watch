@@ -13,6 +13,8 @@ export interface Approval {
   summary: string;
   /** About the company, not about a tool: it waits for you even while no page is open. */
   company?: boolean;
+  /** Nothing else can answer it, so it too waits while no page is open. */
+  waits?: boolean;
   /** One of the two human gates in the operating plan. */
   gate?: 'plan' | 'merge';
   /** Everything being approved, shown in full. */

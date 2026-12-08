@@ -156,11 +156,18 @@
     <form id="new-form">
       <h2 id="new-title">New agent</h2>
       <label>Agent
-        <select name="command">
+        <select name="command" id="new-command">
           <option value="claude">Claude Code</option>
           <option value="codex">Codex</option>
+          <option value="local">Local model (Ollama)</option>
         </select>
       </label>
+      <div id="new-local" hidden>
+        <label>Model
+          <select id="new-model"></select>
+        </label>
+        <p class="sub" id="new-model-note"></p>
+      </div>
       <fieldset id="picker">
         <legend>Folder</legend>
         <div id="recent" class="recent" role="group" aria-label="Recent folders"></div>
@@ -183,7 +190,7 @@
         <label>What the role is for
           <textarea name="charter" id="new-charter" rows="2" maxlength="2000"></textarea>
         </label>
-        <p class="sub">It starts in this role and reads it with the company tools, so run <code>aw company install</code> once.</p>
+        <p class="sub" id="new-hire-note">It starts in this role and reads it with the company tools, so run <code>aw company install</code> once.</p>
       </div>
       <p id="new-error" class="error" role="alert"></p>
       <div class="actions">

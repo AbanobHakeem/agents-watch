@@ -688,6 +688,8 @@ const canContinue = (a) => !onPhone && new RegExp(`^${a.source}:[0-9a-f-]{36}$`,
 
 /** Why a message cannot be sent to this agent, or '' when it can. */
 function cannotSend(a) {
+  // One AgentWatch runs itself takes messages at any time, and queues them.
+  if (a.hosted) return a.status === 'finished' ? 'This agent was stopped.' : '';
   if (!a.terminalId) return 'AgentWatch did not start this agent, so it cannot type into it.';
   if (a.terminalExited) return 'This agent has exited.';
   if (approvals.some((r) => forAgent(r, a))) return 'It is waiting for your decision: see the request above.';
@@ -707,7 +709,7 @@ const askQuestion = document.getElementById('ask-question');
 const errandLine = document.getElementById('errand');
 let askingFor;
 
-const canAsk = (a) => isMember(a) && ['claude', 'codex'].includes(a.source) && !a.id.startsWith('term:') && a.status !== 'finished' && !a.terminalExited;
+const canAsk = (a) => isMember(a) && (a.hosted || ['claude', 'codex'].includes(a.source)) && !a.id.startsWith('term:') && a.status !== 'finished' && !a.terminalExited;
 
 function renderAsk(a) {
   askButton.hidden = !canAsk(a);
@@ -757,7 +759,8 @@ errandLine.querySelector('button').addEventListener('click', () => {
 
 function renderControls(a) {
   renderAsk(a);
-  const owned = !!a.terminalId && !a.terminalExited;
+  const hosted = !!a.hosted && a.status !== 'finished';
+  const owned = hosted || (!!a.terminalId && !a.terminalExited);
   const reason = cannotSend(a);
   messageEl.disabled = sendButton.disabled = dictateButton.disabled = !!reason;
   if (reason) dictation.stop();
@@ -1127,6 +1130,28 @@ document.getElementById('recent').addEventListener('click', (e) => {
 });
 
 const roleInput = document.getElementById('new-role');
+const commandInput = document.getElementById('new-command');
+const modelInput = document.getElementById('new-model');
+const modelNote = document.getElementById('new-model-note');
+const isLocal = () => commandInput.value === 'local';
+
+/** A local model is chosen from what Ollama has installed, asked each time. */
+async function showModelField() {
+  const local = isLocal();
+  document.getElementById('new-local').hidden = !local;
+  document.getElementById('new-hire-note').hidden = local;
+  modelInput.required = local;
+  if (!local) return;
+  modelNote.textContent = 'Looking for models…';
+  const res = await fetch('/api/local', { headers: { Authorization: `Bearer ${token}` } });
+  const { models = [], error } = res.ok ? await res.json() : {};
+  if (!isLocal()) return;
+  modelInput.replaceChildren(...models.map((m) => new Option(m, m)));
+  modelNote.textContent = models.length
+    ? 'It reads files in its folder on its own, and asks you before it changes one or runs a command. Small models suit reviewing, sorting and notes more than coding.'
+    : (error ?? 'No model that can use tools is installed. For example: ollama pull qwen3.5:4b');
+}
+commandInput.addEventListener('change', () => void showModelField());
 /** The role's description is only asked for when there is a role. */
 function showRoleFields() {
   const title = roleInput.value.trim();
@@ -1153,6 +1178,7 @@ function openNewAgent(role = '', hiring = false) {
   roleInput.value = role;
   document.getElementById('new-charter').value = '';
   showRoleFields();
+  void showModelField();
   newDialog.showModal();
   void browse(picker.path ?? recent[0]);
   if (hiring && !role) roleInput.focus();
@@ -1164,27 +1190,31 @@ document.getElementById('new-form').addEventListener('submit', async (e) => {
   const form = new FormData(e.target);
   try {
     const title = form.get('role').trim();
-    const terminal = await post('/api/terminals', {
-      command: form.get('command'),
-      cwd: form.get('cwd').trim(),
-      ...(title && { position: { title, charter: form.get('charter') } }),
-    });
-    newDialog.close();
-    openWhenSeen = terminal.id;
+    const where = { cwd: form.get('cwd').trim(), ...(title && { position: { title, charter: form.get('charter') } }) };
+    if (isLocal()) {
+      const { agentId } = await post('/api/local', { model: modelInput.value, ...where });
+      newDialog.close();
+      openWhenSeen = agentId;
+    } else {
+      const terminal = await post('/api/terminals', { command: form.get('command'), ...where });
+      newDialog.close();
+      openWhenSeen = terminal.id;
+    }
     openStarted();
   } catch (err) {
     newError.textContent = err.message;
   }
 });
 
-/** Show the terminal of a just-started agent as soon as its row exists. */
+/** Open a just-started agent as soon as its row exists: its terminal, or the message box. */
 function openStarted() {
-  const a = openWhenSeen && [...agents.values()].find((x) => x.terminalId === openWhenSeen);
+  const a = openWhenSeen && [...agents.values()].find((x) => x.terminalId === openWhenSeen || x.id === openWhenSeen);
   if (!a) return;
   openWhenSeen = undefined;
-  view = 'terminal';
+  view = a.hosted ? 'activity' : 'terminal';
   select(a.id);
-  terminalView?.focus();
+  if (a.hosted) messageEl.focus();
+  else terminalView?.focus();
 }
 
 const feedEl = document.getElementById('feed');

@@ -12,7 +12,7 @@ The one thing every tool has in common is **MCP**. Claude Code, Codex and Antigr
 
 Sending a request is the same for every vendor: the agent calls a tool. **Getting a message to an agent is the hard part, and it differs per vendor.** Most of this plan is about that part.
 
-**Status:** steps C1 to C5 are built: the chart, messages between agents with their guardrails, shared memory (without work-log digests, which are C8), delivery to Claude and Codex sessions started anywhere, hiring, bringing back the holder of a role, **Ask…** on the page and the meeting room in the office. The rest is not.
+**Status:** steps C1 to C6 are built: the chart, messages between agents with their guardrails, shared memory (without work-log digests, which are C8), delivery to Claude and Codex sessions started anywhere, hiring, bringing back the holder of a role, **Ask…** on the page, the meeting room in the office, and agents AgentWatch runs on Ollama (tried against a stand-in model; a real one is not yet checked). The rest is not.
 
 ## What it looks like
 
@@ -99,7 +99,7 @@ From the most to the least direct:
 | Codex started elsewhere | `codex queue --thread <id> --message …`, while its lock file says the session is open | No |
 | Finished Codex session | Reopened in an owned terminal, only for a role you let a message wake | n/a |
 | Antigravity | No input from outside. Messages wait in its inbox; the company tools tell it "you have N messages" whenever it calls any of them, and the page tells you to nudge it | No |
-| Ollama agent run by AgentWatch | Added to its conversation directly | Yes |
+| Ollama agent run by AgentWatch | Added to its conversation directly | No: between turns, like the others |
 
 The `Stop` hook is the important one: it lets the whole company reach Claude sessions you did not start through AgentWatch.
 

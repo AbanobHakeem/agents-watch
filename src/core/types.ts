@@ -56,6 +56,8 @@ export interface Agent {
   /** Set when AgentWatch started this agent and owns its terminal. */
   terminalId?: string;
   terminalExited?: boolean;
+  /** AgentWatch runs this agent itself, on a local model. */
+  hosted?: boolean;
   /** What the agent is asking you, when its tool says so. Messages are held back meanwhile. */
   blocked?: string;
 }

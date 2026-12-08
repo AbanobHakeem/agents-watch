@@ -111,7 +111,7 @@ The **Chart** view shows the result, live. You can also drag one agent onto anot
 
 ### Filling a role
 
-- **Hire…** (in the Chart view, or the **Role** field of **+ New agent**) starts a Claude Code or Codex straight into a role, in the folder you pick.
+- **Hire…** (in the Chart view, or the **Role** field of **+ New agent**) starts a Claude Code, Codex or [local model](#agents-on-a-local-model) straight into a role, in the folder you pick.
 - A vacant role offers **Bring back**, which reopens the conversation of the agent that held it.
 - **Wake on message** does that by itself when a colleague writes to the empty role. It is off until you switch it on for a role, since it starts an agent, and spends money, without you.
 
@@ -121,7 +121,7 @@ Only you can hire or switch waking on. Agents cannot start other agents.
 
 Tell an agent "ask the CTO whether the invoice API can take a currency field" and it sends the question. The answer comes back to it, and the whole conversation shows under **Conversations** in the Chart view.
 
-You can also do it from the page: open an agent, press **Ask…**, pick a colleague and write the question. The agent is asked to put it to them in its own words, with what they need to know from its work. This reaches Claude Code and Codex agents the same ways a message does (below); if a busy agent cannot take it yet, the panel says it is waiting, and you can cancel.
+You can also do it from the page: open an agent, press **Ask…**, pick a colleague and write the question. The agent is asked to put it to them in its own words, with what they need to know from its work. This reaches Claude Code, Codex and local-model agents the same ways a message does (below); if a busy agent cannot take it yet, the panel says it is waiting, and you can cancel.
 
 In the office (**World** and **Watch**), two agents leave their desks for the meeting room when one is given what the other said.
 
@@ -132,6 +132,7 @@ A message reaches the other agent when its turn ends, never in the middle of one
 | Started by AgentWatch (**+ New agent**, **Hire…**, `aw run` or **Continue here**) | Is typed into it |
 | Claude Code started anywhere else, VS Code included | A hook wakes it, even if it is sitting idle, and it reads its inbox |
 | Codex started anywhere else, and still open | Is handed over with Codex's own `codex queue` |
+| A local model started by AgentWatch | Is added to its conversation |
 | Anything else | Waits in its inbox. Tell it "check your inbox" |
 
 `aw company install` adds two hooks to `~/.claude/settings.json` for this (the previous file is kept beside it):
@@ -162,11 +163,31 @@ Memory reaches agents without you asking:
 
 An entry is for the whole company or for one project. Search covers every project, so what one agent records can be read by any other, **including one from another provider**: a note recorded by a Claude agent may be sent to OpenAI as part of a Codex agent's context. Do not record what one of them should not see. Entries that look like passwords or keys are refused, but that check is not complete. The memory is one file only you can read, `~/.agentwatch/company.db`.
 
-Antigravity and local models cannot use these tools yet, but you can place them in the chart from the page.
+Antigravity, and local models you run yourself behind the [proxy](#local-models), cannot use these tools yet, but you can place them in the chart from the page.
+
+### Agents on a local model
+
+AgentWatch can run an agent itself on a model from [Ollama](https://ollama.com), so nothing it reads leaves your computer through the model. Start Ollama (`ollama serve`), pull a model that can use tools (for example `ollama pull qwen3.5:4b`), then press **+ New agent**, choose **Local model (Ollama)**, a model and a folder, and a role if you like.
+
+You type to it, interrupt it, stop it and press **Ask…** as with other agents. It has the company tools and shared memory, and a few tools for its folder:
+
+| It wants to | Without a rule of yours |
+|---|---|
+| List, read or search files | Goes ahead |
+| Read a hidden file, such as `.env` | Asks you |
+| Change a file, or run a command | Asks you |
+
+Your [rules](#approve-and-deny) for `Read`, `Write`, `Edit` and `Bash` apply to it too. Its file tools cannot leave its folder. A command you approve is not confined: read it before you say yes.
+
+- Colleagues' messages reach it between turns. If it answers a question in words without sending a reply, AgentWatch sends those words back.
+- Small models make more mistakes than Claude or Codex. They suit reviewing, sorting and note-taking more than coding.
+- It is given 8192 tokens of context, and forgets the oldest turns beyond that. `AW_OLLAMA_CTX` changes it; more needs more memory.
+- Its conversation is kept in `~/.agentwatch/local-agents.json`, and survives a restart. **Stop** ends it for good.
+- `AW_MODEL_URL` points at another Ollama. The model then sees what the agent reads.
 
 ## Security
 
-The link `npm start` prints contains a random access token made at start; the service only listens on `127.0.0.1` (unless you turn on [phone access](#use-it-from-your-phone)) and refuses requests without that token. Anyone who has the link can type into the agents it started, so do not share it. The page can only start Claude Code and Codex; starting other commands needs the token in `~/.agentwatch/service.json`, which only your user can read.
+The link `npm start` prints contains a random access token made at start; the service only listens on `127.0.0.1` (unless you turn on [phone access](#use-it-from-your-phone)) and refuses requests without that token. Anyone who has the link can type into the agents it started, so do not share it. The page can only start Claude Code, Codex and local-model agents; starting other commands needs the token in `~/.agentwatch/service.json`, which only your user can read.
 
 ## Install it
 
@@ -337,7 +358,7 @@ Then give the agent `http://127.0.0.1:7318` as its server (`http://127.0.0.1:731
 
 - Understands `/v1/chat/completions` and Ollama's `/api/chat`; every other path is passed through unrecorded.
 - Requests carry no session id, so a conversation is recognised by how it begins. Send an `x-agentwatch-agent: <name>` header to name an agent yourself.
-- These agents are view-only: they cannot be messaged or stopped from the page.
+- These agents are view-only: they cannot be messaged or stopped from the page. For one you can, see [Agents on a local model](#agents-on-a-local-model).
 - Conversations are kept in memory only.
 
 ## Development

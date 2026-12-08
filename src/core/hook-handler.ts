@@ -115,7 +115,7 @@ export function withdrawAnswered(store: Store, approvals: Approvals): void {
     if (agent.blocked) blocked.add(agent.id);
     else if (blocked.delete(agent.id)) {
       approvals.withdrawWhere(
-        (a) => !a.terminalId && (a.agentId === agent.id || a.agentId.startsWith(`${agent.id}:`)),
+        (a) => !a.terminalId && !a.company && !a.waits && (a.agentId === agent.id || a.agentId.startsWith(`${agent.id}:`)),
       );
     }
   });

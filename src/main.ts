@@ -7,7 +7,9 @@ import { Approvals } from './core/approvals.ts';
 import { Company } from './core/company.ts';
 import { identifyCaller, label } from './core/company-calls.ts';
 import { Bus } from './core/bus.ts';
-import { notesFor } from './core/briefing.ts';
+import { localBrief, notesFor } from './core/briefing.ts';
+import { companyCall } from './core/company-service.ts';
+import { LocalAgents } from './core/runner.ts';
 import { Memory } from './core/memory.ts';
 import { Devices } from './core/devices.ts';
 import { linkByProcessTree } from './core/hierarchy.ts';
@@ -59,15 +61,16 @@ try {
   console.log(`Shared memory is off: ${(err as Error).message}\n`);
 }
 /** Reopens a finished session in a terminal of ours, for a role you allowed to be woken. */
-function resume(agentId: string): void {
+function resume(agentId: string): boolean {
   const agent = store.get(agentId);
   const how = agent && resumeCommand(agent);
-  if (!agent?.cwd || !how || (agent.terminalId && !agent.terminalExited)) return;
+  if (!agent?.cwd || !how || (agent.terminalId && !agent.terminalExited)) return false;
   try {
     terminals.start({ ...how, cwd: agent.cwd, agentId, cols: 100, rows: 30 });
   } catch (err) {
     console.log(`Could not reopen ${agentId}: ${(err as Error).message}`);
   }
+  return true;
 }
 const bus = new Bus(store, company, {
   resume,
@@ -76,12 +79,34 @@ const bus = new Bus(store, company, {
   approvals,
   label: (node) => label(node, store, company),
   queue: codexQueue(paths.codex.root),
-  typist: (agentId) => terminals.typist(agentId, approvals),
+  hosts: (agentId) => runner.has(agentId),
+  typist: (agentId) => (runner.has(agentId) ? runner.typist(agentId) : terminals.typist(agentId, approvals)),
 });
-bus.start();
 withdrawAnswered(store, approvals);
 const rulesFile = path.join(dataDir, 'rules.json');
 const rules = () => loadRules(rulesFile);
+
+/** Ollama's default. Agents of your own can reach it through the proxy below. */
+const modelUrl = process.env.AW_MODEL_URL ?? 'http://127.0.0.1:11434';
+const runner = new LocalAgents({
+  url: modelUrl,
+  store,
+  approvals,
+  rules,
+  file: path.join(dataDir, 'local-agents.json'),
+  forbidden: [dataDir],
+  context: Number(process.env.AW_OLLAMA_CTX) || undefined,
+  call: (name, args, agentId, gone) => companyCall(name, args, agentId, { store, company, bus, memory, approvals }, gone),
+  brief: (agentId) => localBrief(agentId, store, company, memory),
+  answer: (agentId, thread, text) => {
+    try {
+      bus.reply(agentId, thread, text);
+    } catch (err) {
+      console.log(`Could not pass on a local agent's answer: ${(err as Error).message}`);
+    }
+  },
+});
+bus.start();
 
 scanner.on('scan', () => {
   terminals.adopt(scanner); // first, so our own agents are matched before they are linked
@@ -136,7 +161,7 @@ if (push) {
   approvals.on('change', () => push.changed());
 }
 
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus, memory, staysOpen });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus, memory, staysOpen, local: runner });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
@@ -182,7 +207,6 @@ try {
 }
 
 // Agents that use a local model point at this proxy instead of the model server.
-const modelUrl = process.env.AW_MODEL_URL ?? 'http://127.0.0.1:11434'; // Ollama's default
 const local = new LocalProxy(store, modelUrl);
 try {
   const address = await local.start(Number(process.env.AW_PROXY_PORT ?? 7318));
@@ -194,6 +218,7 @@ try {
 const shutdown = async () => {
   scanner.stop();
   bus.stop();
+  runner.stopAll();
   terminals.stopAll(); // they live in this process and cannot outlast it
   removeServiceFile();
   tasks.flush();
