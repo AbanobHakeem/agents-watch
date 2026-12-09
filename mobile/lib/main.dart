@@ -2,13 +2,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/app_model.dart';
+import 'core/push.dart';
 import 'theme.dart';
 import 'ui/page_screen.dart';
 import 'ui/panels.dart';
 import 'ui/robot.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Push.init();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
@@ -36,7 +38,7 @@ class AgentWatchApp extends StatefulWidget {
 }
 
 class _AgentWatchAppState extends State<AgentWatchApp> {
-  late final AppModel _model = widget.model ?? (AppModel(deviceName: _deviceName())..start());
+  late final AppModel _model = widget.model ?? (AppModel(deviceName: _deviceName(), registerPush: Push.register)..start());
 
   @override
   Widget build(BuildContext context) => MaterialApp(

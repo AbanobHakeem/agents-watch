@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../ui/robot.dart';
 import 'pairing.dart';
@@ -17,13 +18,16 @@ class Part {
 
 /// What the app is doing, and what to show for it.
 class AppModel extends ChangeNotifier {
-  AppModel({PairingStore? store, Transport? transport, this.deviceName = 'Phone'})
+  AppModel({PairingStore? store, Transport? transport, this.deviceName = 'Phone', this.registerPush})
       : _store = store ?? PairingStore(),
         _transport = transport ?? Transport.instance;
 
   final PairingStore _store;
   final Transport _transport;
   final String deviceName;
+
+  /// Gives the computer this phone's push ID once the page is open.
+  final Future<void> Function(Pairing)? registerPush;
 
   Phase phase = Phase.boot;
   String problem = '';
@@ -63,6 +67,8 @@ class AppModel extends ChangeNotifier {
     try {
       pageUrl = await _transport.start(p);
       _go(Phase.page);
+      final register = registerPush;
+      if (register != null) unawaited(register(p));
     } catch (e) {
       fail('Can\'t reach your computer', 'Check that it is on and online, and that AgentWatch has phone access turned on.');
     }

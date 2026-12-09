@@ -104,6 +104,27 @@ class Transport {
     }
   }
 
+  /// Gives the computer this phone's push ID. True when the computer will push to this phone.
+  Future<bool> registerPush(Pairing pairing, String pushToken) async {
+    final base = await start(pairing);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12)
+      ..badCertificateCallback = (cert, host, port) => trusts(pairing, cert.der);
+    try {
+      final request = await client.postUrl(Uri.parse('${base}api/push'));
+      request.headers.contentType = ContentType.json;
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${pairing.token}');
+      request.add(utf8.encode(jsonEncode({'token': pushToken})));
+      final response = await request.close().timeout(const Duration(seconds: 15));
+      final body = await utf8.decodeStream(response);
+      return response.statusCode == 200 && (jsonDecode(body) as Map<String, dynamic>)['push'] == true;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   // ---- the proxy
 
   Future<void> _serve(Socket client) async {

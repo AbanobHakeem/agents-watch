@@ -84,7 +84,7 @@ off: finding the computer, checking its certificate, pairing), the computer's pa
 through the local proxy, direct on the same network and through the relay otherwise, and tests for
 the pairing link and the relay frames. `lib/preview.dart` shows every screen in a browser.
 
-Not yet: push notifications (Firebase) and the background check for phones without push. The web
+Push notifications (Firebase) work on Android: the notification says an agent needs you. Not yet: the count in it, and the background check for phones without push. The web
 build only shows how the screens look: a browser cannot open the sockets the proxy needs.
 
 ## A team on one relay
