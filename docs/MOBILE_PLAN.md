@@ -74,6 +74,21 @@ app builds; it has not been tried on a phone away from home yet, since the relay
 7. **iPhone.** The page works in Safari on the same network today. An app needs a Mac to build and a
    paid Apple developer account, so it is not free.
 
+## The Flutter app (`mobile/`)
+
+The phone app is being rewritten in Flutter so one code base can later run on iPhone, Mac and the
+web. It speaks the same protocol as the Kotlin app in `android/` (same pairing link, same relay
+frames), so nothing changes on the computer or the relay.
+
+Done: an animated pairing flow built around the robot (scan or paste, then three steps that tick
+off: finding the computer, checking its certificate, pairing), the computer's page in a WebView
+through the local proxy, direct on the same network and through the relay otherwise, and tests for
+the pairing link and the relay frames. `lib/preview.dart` shows every screen in a browser.
+
+Not yet: push notifications (Firebase) and the background check for phones without push. The web
+build only shows how the screens look: a browser cannot open the sockets the proxy needs. The
+Kotlin app goes once the Flutter one is confirmed on a phone.
+
 ## A team on one relay
 
 Each person's computer has its own room, and a phone reaches only the room named in its own QR code,
