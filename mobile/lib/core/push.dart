@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'pairing.dart';
 import 'transport.dart';
@@ -63,14 +64,23 @@ class Push {
 @pragma('vm:entry-point')
 Future<void> onBackgroundMessage(RemoteMessage message) async {
   if (message.data['kind'] != 'needs-you') return;
+  // A few seconds to ask the computer; if it can't be reached, the push alone still says enough.
+  final pairing = await PairingStore().load();
+  if (pairing == null) return;
+  final count = await Transport.instance.attention(pairing);
+  if (count == 0) return; // answered already
   final plugin = Push._notifications();
-  await plugin.initialize(settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+  await plugin.initialize(settings: const InitializationSettings(android: AndroidInitializationSettings('ic_notify')));
   await plugin.show(
     id: 1,
     title: 'An agent needs you',
-    body: 'Open AgentWatch to see what it is waiting for.',
+    body: switch (count) {
+      null => 'Open AgentWatch to see which one.',
+      1 => 'An agent is asking a question or waiting for approval.',
+      _ => '$count agents are asking or waiting for approval.',
+    },
     notificationDetails: NotificationDetails(
-      android: AndroidNotificationDetails(Push._channel.id, Push._channel.name, channelDescription: Push._channel.description, importance: Importance.high, priority: Priority.high),
+      android: AndroidNotificationDetails(Push._channel.id, Push._channel.name, channelDescription: Push._channel.description, importance: Importance.high, priority: Priority.high, color: const Color(0xFF0078D4)),
     ),
   );
 }

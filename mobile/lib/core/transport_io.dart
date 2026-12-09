@@ -125,6 +125,26 @@ class Transport {
     }
   }
 
+  /// How many agents need you, asked of the computer. Null when it can't be reached right now.
+  Future<int?> attention(Pairing pairing) async {
+    final base = await start(pairing);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6)
+      ..badCertificateCallback = (cert, host, port) => trusts(pairing, cert.der);
+    try {
+      final request = await client.getUrl(Uri.parse('${base}api/attention'));
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${pairing.token}');
+      final response = await request.close().timeout(const Duration(seconds: 8));
+      final body = await utf8.decodeStream(response);
+      if (response.statusCode != 200) return null;
+      return ((jsonDecode(body) as Map<String, dynamic>)['needsYou'] as num?)?.toInt();
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   // ---- the proxy
 
   Future<void> _serve(Socket client) async {
