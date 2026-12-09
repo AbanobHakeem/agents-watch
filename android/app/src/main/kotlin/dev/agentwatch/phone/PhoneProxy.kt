@@ -70,18 +70,25 @@ object PhoneProxy {
                 } catch (e: IOException) {
                     break
                 }
-                thread(isDaemon = true, name = "proxy-stream") { serve(client) }
+                thread(isDaemon = true, name = "proxy-stream") {
+                    // One bad connection must never end the app.
+                    try {
+                        serve(client)
+                    } catch (e: Throwable) {
+                        client.closeQuietly()
+                    }
+                }
             }
         }
         return socket
     }
 
     private fun serve(client: Socket) {
-        val pairing = target ?: return client.close()
+        val pairing = target ?: return client.closeQuietly()
         val direct = if (onSameNetwork(pairing)) connectDirect(pairing) else null
         if (direct != null) return pipe(client, direct)
         val relay = synchronized(this) { tunnel }
-        if (relay == null) return client.close()
+        if (relay == null) return client.closeQuietly()
         relay.carry(client)
     }
 
@@ -120,12 +127,20 @@ object PhoneProxy {
             } catch (e: IOException) {
                 // One side went away.
             } finally {
-                a.close()
-                b.close()
+                a.closeQuietly()
+                b.closeQuietly()
             }
         }
         thread(isDaemon = true, name = "proxy-up") { copy(a, b) }
         copy(b, a)
+    }
+}
+
+private fun Socket.closeQuietly() {
+    try {
+        close()
+    } catch (_: IOException) {
+        // Already closed.
     }
 }
 
@@ -146,7 +161,7 @@ class RelayTunnel(private val relay: String, private val room: String) {
 
     /** Carries one local connection through the relay until either end closes it. Blocks. */
     fun carry(local: Socket) {
-        val ws = socket() ?: return local.close()
+        val ws = socket() ?: return local.closeQuietly()
         val id = next.getAndIncrement()
         streams[id] = local
         ws.send(frame(id, OPEN))
@@ -162,7 +177,7 @@ class RelayTunnel(private val relay: String, private val room: String) {
             // The page closed it.
         }
         if (streams.remove(id) != null) ws.send(frame(id, END))
-        local.close()
+        local.closeQuietly()
         idleLater()
     }
 
@@ -189,7 +204,13 @@ class RelayTunnel(private val relay: String, private val room: String) {
                 opened.countDown()
             }
 
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = receive(bytes)
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                try {
+                    receive(bytes)
+                } catch (e: Exception) {
+                    // A bad frame must not end the app.
+                }
+            }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
@@ -218,19 +239,23 @@ class RelayTunnel(private val relay: String, private val room: String) {
     }
 
     private fun dropAll() {
-        for (id in streams.keys.toList()) streams.remove(id)?.close()
+        for (id in streams.keys.toList()) streams.remove(id)?.closeQuietly()
     }
 
     /** With nothing open for a minute, let the WebSocket go, so it does not keep the radio awake. */
     private fun idleLater() {
         if (streams.isNotEmpty()) return
         thread(isDaemon = true) {
-            Thread.sleep(60_000)
-            synchronized(this) {
-                if (streams.isEmpty()) {
-                    ws?.close(1000, "idle")
-                    ws = null
+            try {
+                Thread.sleep(60_000)
+                synchronized(this) {
+                    if (streams.isEmpty()) {
+                        ws?.close(1000, "idle")
+                        ws = null
+                    }
                 }
+            } catch (_: Exception) {
+                // Interrupted or already closed: nothing to do.
             }
         }
     }
@@ -246,12 +271,12 @@ class RelayTunnel(private val relay: String, private val room: String) {
                 local.getOutputStream().write(data, 5, data.size - 5)
             } catch (e: IOException) {
                 streams.remove(id)
-                local.close()
+                local.closeQuietly()
                 ws?.send(frame(id, END))
             }
             END -> {
                 streams.remove(id)
-                local.close()
+                local.closeQuietly()
             }
         }
     }

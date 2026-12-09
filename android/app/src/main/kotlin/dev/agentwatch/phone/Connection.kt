@@ -100,6 +100,16 @@ object Connection {
     }
 
     /**
+     * The `a=b&c=d` after the # in a pairing link, with each part decoded. Android's Uri cannot
+     * read a query out of a fragment (it throws on one made up as "x:?…"), so this is done by hand.
+     */
+    private fun fragmentParams(fragment: String): Map<String, String> =
+        fragment.split('&').mapNotNull { part ->
+            val at = part.indexOf('=')
+            if (at <= 0) null else Uri.decode(part.substring(0, at)) to Uri.decode(part.substring(at + 1))
+        }.toMap()
+
+    /**
      * Swaps the code from the QR for this phone's own token. The link looks like
      * https://192.168.1.20:7319/#pair=CODE&fp=AB:CD:…&room=…&relay=…
      * The room and relay are there when the computer can be reached through the relay.
@@ -109,14 +119,14 @@ object Connection {
         if (uri.scheme != "https" || uri.host.isNullOrEmpty() || uri.encodedFragment == null) {
             throw PairingProblem("That is not an AgentWatch pairing code. On your computer, press Phone, then Pair a phone.")
         }
-        val params = Uri.parse("x:?" + uri.encodedFragment)
-        val code = params.getQueryParameter("pair")
+        val params = fragmentParams(uri.encodedFragment!!)
+        val code = params["pair"]
             ?: throw PairingProblem("That is not an AgentWatch pairing code. On your computer, press Phone, then Pair a phone.")
-        val fingerprint = params.getQueryParameter("fp")
+        val fingerprint = params["fp"]
             ?: throw PairingProblem("This code comes from an older AgentWatch. Update AgentWatch on your computer, then make a new code.")
         val url = "https://${uri.encodedAuthority}/"
-        val room = params.getQueryParameter("room")?.takeIf { ROOM.matches(it) }
-        val relay = params.getQueryParameter("relay")?.takeIf { RELAY.matches(it) }
+        val room = params["room"]?.takeIf { ROOM.matches(it) }
+        val relay = params["relay"]?.takeIf { RELAY.matches(it) }
 
         try {
             val conn = open(Pairing(url, fingerprint, "", room, relay), "api/pair")

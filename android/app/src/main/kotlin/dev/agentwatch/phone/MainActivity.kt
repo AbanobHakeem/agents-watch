@@ -42,13 +42,36 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReport.install(this)
         WatchService.createChannels(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
                 if (web?.canGoBack() == true) web?.goBack() else moveTaskToBack(true)
             }
         }
-        show()
+        // If the app closed on its own last time, say why instead of closing again.
+        val crash = CrashReport.last(this)
+        if (crash != null) showCrash(crash) else show()
+    }
+
+    private fun showCrash(text: String) {
+        setContentView(screen {
+            addView(text("The app closed unexpectedly", 24f, bold = true))
+            addView(text("This is what went wrong. Send it to whoever looks after AgentWatch.", 16f))
+            addView(TextView(context).apply {
+                this.text = text
+                textSize = 11f
+                typeface = Typeface.MONOSPACE
+                setTextIsSelectable(true)
+            })
+            addView(Button(context).apply {
+                this.text = "Try again"
+                setOnClickListener {
+                    CrashReport.clear(this@MainActivity)
+                    show()
+                }
+            }, MATCH_PARENT, WRAP_CONTENT)
+        })
     }
 
     override fun onResume() {
@@ -101,9 +124,10 @@ class MainActivity : Activity() {
                         Connection.save(this, pairing)
                         showPage(pairing)
                     }
-                } catch (e: PairingProblem) {
+                } catch (e: Exception) {
+                    // A pairing problem has its own words; anything else must not close the app.
                     runOnUiThread {
-                        status.text = e.message
+                        status.text = if (e is PairingProblem) e.message else "Could not pair: ${e.message ?: e.javaClass.simpleName}"
                         scan.isEnabled = true
                         connect.isEnabled = true
                     }
