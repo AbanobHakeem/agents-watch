@@ -15,7 +15,6 @@ import { Hiring } from './core/hiring.ts';
 import { HIRE_PROMPT } from './core/notices.ts';
 import { summarizer } from './platform/summarize.ts';
 import { Memory } from './core/memory.ts';
-import { Devices } from './core/devices.ts';
 import { linkByProcessTree } from './core/hierarchy.ts';
 import { withdrawAnswered } from './core/hook-handler.ts';
 import { loadRules } from './core/rules.ts';
@@ -24,11 +23,9 @@ import { Tasks } from './core/tasks.ts';
 import { Terminals } from './core/terminals.ts';
 import type { Agent } from './core/types.ts';
 import { antigravityStatus } from './platform/antigravity-config.ts';
-import { certificateFor } from './platform/certificate.ts';
 import { hooksInstalled } from './platform/claude-hooks.ts';
 import { codexQueue } from './platform/codex-queue.ts';
 import { companyArgs } from './platform/company-mcp.ts';
-import { choosePhoneAddress } from './platform/network.ts';
 import { agentPaths } from './platform/paths.ts';
 import { ProcessScanner, agentSourceOf, staysOpen } from './platform/processes.ts';
 import { removeServiceFile, serviceFilePath, writeServiceFile } from './platform/runtime.ts';
@@ -36,7 +33,8 @@ import { openWindow } from './platform/window.ts';
 import { Remembered } from './core/remembered.ts';
 import { startServer, type PhoneOptions, resumeCommand } from './server.ts';
 import { attention } from './core/attention.ts';
-import { PushNotifier, pushRelay } from './platform/push.ts';
+import { PhoneAccess } from './platform/phone-access.ts';
+import { pushRelay } from './platform/push.ts';
 
 const store = new Store();
 const paths = agentPaths();
@@ -177,37 +175,41 @@ function stopExternal(agent: Agent): boolean {
   }
 }
 
-/** `--phone` or `--phone <address>`, or AW_PHONE. Off otherwise. */
-function phoneOptions(): PhoneOptions | undefined {
+/** `--phone` or `--phone <address>`, or AW_PHONE: on for this run. The page's switch is remembered instead. */
+function phoneRequest(): { on: boolean; address?: string } {
   const at = process.argv.indexOf('--phone');
   const next = at === -1 ? process.env.AW_PHONE : process.argv[at + 1];
-  if (at === -1 && !next) return undefined;
-  const host = choosePhoneAddress(next && next !== '1' && !next.startsWith('-') ? next : undefined);
-  return {
-    host,
-    port: Number(process.env.AW_PHONE_PORT ?? 7319),
-    certificate: certificateFor(host, dataDir),
-    devices: new Devices(path.join(dataDir, 'devices.json')),
-  };
+  if (at === -1 && !next) return { on: false };
+  return { on: true, address: next && next !== '1' && !next.startsWith('-') ? next : undefined };
 }
+
+const asked = phoneRequest();
+const relay = pushRelay();
+const phoneAccess = new PhoneAccess({
+  dataDir,
+  relay,
+  port: Number(process.env.AW_PHONE_PORT ?? 7319),
+  count: () => attention(store, approvals).needsYou,
+  address: asked.address,
+});
+// Paired phone apps get a push when an agent needs you.
+store.on('agent', () => phoneAccess.changed());
+approvals.on('change', () => phoneAccess.changed());
 
 let phone: PhoneOptions | undefined;
 try {
-  phone = phoneOptions();
+  if (asked.on || phoneAccess.remembered) phone = await phoneAccess.enable();
 } catch (err) {
-  console.error(`Phone access could not start: ${(err as Error).message}`);
-  process.exit(1);
+  // Remembered but not possible now (no network, port taken): carry on without it.
+  if (asked.on) {
+    console.error(`Phone access could not start: ${(err as Error).message}`);
+    process.exit(1);
+  }
+  console.error(`Phone access is on but could not start: ${(err as Error).message}`);
+  phoneAccess.close();
 }
 
-// Paired phone apps get a push when an agent needs you, through the relay.
-const relay = phone ? pushRelay() : undefined;
-const push = phone && relay ? new PushNotifier(phone.devices, relay, () => attention(store, approvals).needsYou) : undefined;
-if (push) {
-  store.on('agent', () => push.changed());
-  approvals.on('change', () => push.changed());
-}
-
-const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, company, identify, bus, memory, staysOpen, local: runner, hiring, digests });
+const server = await startServer({ store, port, terminals, stopExternal, approvals, rules, tasks, phone, openWindow, remembered, pushRelay: relay, phoneControl: { enable: (team) => phoneAccess.enable(team), disable: async () => phoneAccess.disable(), suspend: () => phoneAccess.close() }, company, identify, bus, memory, staysOpen, local: runner, hiring, digests });
 rules(); // writes the default rules file on first run
 writeServiceFile({ url: server.url, adminToken: server.adminToken, pid: process.pid });
 
@@ -239,7 +241,8 @@ if (process.argv.includes('--desktop')) {
 }
 
 if (server.phoneUrl) {
-  console.log(`Phone access: on at ${server.phoneUrl}. Pair a phone with the "Phone" button on the page.\n`);
+  const away = phone?.tunnel ? ' Away from home, paired phones connect through the relay.' : '';
+  console.log(`Phone access: on at ${server.phoneUrl}. Pair a phone with the "Phone" button on the page.${away}\n`);
 }
 
 try {
@@ -262,6 +265,7 @@ try {
 }
 
 const shutdown = async () => {
+  phoneAccess.close();
   scanner.stop();
   bus.stop();
   runner.stopAll();

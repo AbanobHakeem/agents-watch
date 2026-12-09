@@ -33,7 +33,8 @@ export function isTailscaleAddress(address: string): boolean {
  */
 export function choosePhoneAddress(wanted: string | undefined, found = phoneAddresses()): string {
   if (wanted) {
-    if (!isPrivateAddress(wanted)) throw new Error(`${wanted} is not a private network address`);
+    // 127.0.0.1 listens for this computer alone: only the relay can bring a phone in.
+    if (wanted !== '127.0.0.1' && !isPrivateAddress(wanted)) throw new Error(`${wanted} is not a private network address`);
     return wanted;
   }
   if (found.length === 1) return found[0]!;

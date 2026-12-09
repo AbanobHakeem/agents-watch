@@ -23,9 +23,11 @@ export class PushNotifier {
   private count: () => number;
   private send: Send;
   private settleMs: number;
+  private team: () => string | undefined;
 
   /** `count` says how many agents need you now. Changes come in bursts: it counts once they settle. */
-  constructor(devices: Devices, relay: string, count: () => number, send: Send = fetch, settleMs = 500) {
+  constructor(devices: Devices, relay: string, count: () => number, send: Send = fetch, settleMs = 500, team: () => string | undefined = () => undefined) {
+    this.team = team;
     this.devices = devices;
     this.relay = relay;
     this.count = count;
@@ -55,7 +57,7 @@ export class PushNotifier {
     try {
       const res = await this.send(this.relay, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(this.team() && { 'X-Team-Code': this.team()! }) },
         body: JSON.stringify({ token }),
         signal: AbortSignal.timeout(10_000),
       });

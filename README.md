@@ -249,17 +249,11 @@ The `.tgz` file can be copied to another computer with Node.js and installed the
 
 ## Use it from your phone
 
-Off unless you ask for it:
-
-```sh
-aw start --phone              # or: npm start -- --phone
-```
-
-Then press **Phone** on the page and **Pair a phone**. Both must be on the same network.
+Off unless you ask for it. Press **Phone** on the page, then **Turn on phone access**, then **Pair a phone**. It takes effect at once, without restarting, and is remembered for the next start (**Turn off phone access** in the same dialog undoes it). Pair on the same network; with the Android app it then works from anywhere. From a terminal, `aw start --phone` turns it on for that run, and `--phone 192.168.1.20` names the network address.
 
 **With the Android app** (Android 10 or newer): download `AgentWatch_…_android.apk` from the [latest release](https://github.com/AbanobHakeem/agents-watch/releases/latest) on the phone and open it. Android asks once to allow installing apps from your browser. Open AgentWatch, press **Scan the code**, and point it at the code on your computer. The code carries your computer's certificate fingerprint, so the app trusts that certificate and no other, with no warning to click through. It then tells you when an agent needs you, also while the app is closed and the phone is asleep. Your computer sends a push notification through AgentWatch's relay and Firebase. The push carries nothing about your agents, only "an agent needs you", and the app then asks your computer for the rest over the paired connection. Only the phone's push ID leaves your computer. To turn push off, start AgentWatch with `AW_PUSH=off`; the app then checks every 10 seconds instead, with an ongoing notification you can stop.
 
-**Away from home:** install [Tailscale](https://tailscale.com) on the computer and the phone, signed in to the same account, then start AgentWatch with `--phone` and pair. AgentWatch picks the Tailscale address by itself, and it works at home and away. The computer must stay on and awake.
+**Away from home:** with the relay set up (see below), the Android app reaches your computer through it whenever the phone is not on the same network, with nothing to install on either side and no port opened. The connection is encrypted from the phone to your computer, pinned to its certificate, so the relay passes bytes it cannot read. On the same network the app connects directly. `AW_TUNNEL=off` turns this off. The computer must stay on, awake and online. Without the relay, use [Tailscale](https://tailscale.com) on both, signed in to the same account: AgentWatch picks the Tailscale address by itself.
 
 **With the phone's browser**: scan the code with the camera. The first time, the phone warns that it does not know the certificate, because your computer made it itself. Before continuing, check that the SHA-256 fingerprint the phone shows is the one under the code.
 
@@ -272,7 +266,7 @@ Then press **Phone** on the page and **Pair a phone**. Both must be on the same 
 
 - **Remove** a phone from the same dialog; it is cut off at once.
 - It listens on one private network address, on port 7319 (`AW_PHONE_PORT`), over HTTPS. If there are several networks, name one: `--phone 192.168.1.20`.
-- **Never forward this port from your router or otherwise put it on the internet.** To reach it away from home, use a private network such as Tailscale (see above) or WireGuard.
+- **Never forward this port from your router or otherwise put it on the internet.** To reach it away from home, use the relay or a private network such as Tailscale (see above).
 - If your computer's address changes, pair again. A firewall may need to allow the port.
 - Making the certificate needs `openssl`, which macOS and Linux have and Git for Windows includes.
 - In the browser, the phone is told about new requests only while the page is open on it. The Android app tells you while it is closed too.
@@ -404,7 +398,7 @@ npm run desktop    # the desktop app (needs Rust and, on Linux, the WebKitGTK li
 
 The desktop app is a [Tauri](https://tauri.app) window in `desktop/` that starts the service itself. The Android app in `android/` is a small Kotlin app (`cd android && ./gradlew assembleDebug`). Pushing a `v*` tag builds the installers for every system and the Android app, and publishes them as a release.
 
-The push relay in `relay/` is a Cloudflare Worker that wakes phones through Firebase Cloud Messaging: `cd relay && npx wrangler deploy`, then give it a Firebase service account key with `npx wrangler secret put SERVICE_ACCOUNT < key.json`. To use your own, set `AW_PUSH_URL` to its address.
+The relay in `relay/` is a Cloudflare Worker, on the free plan. It wakes phones through Firebase Cloud Messaging, and tunnels the app's connection to your computer through a Durable Object when the phone is away from home: `cd relay && npx wrangler deploy`, then give it a Firebase service account key with `npx wrangler secret put SERVICE_ACCOUNT < key.json`. To use your own, set `AW_PUSH_URL` to its address. `npx wrangler dev` runs it locally. To keep strangers off a relay you share with a team, give it a team code with `npx wrangler secret put TEAM_CODE`; each person then types the same code once in the Phone dialog (or sets `AW_TEAM_CODE`). Without one, anyone who knows the relay's address can use it. See [docs/MOBILE_PLAN.md](docs/MOBILE_PLAN.md).
 
 CI runs both on Linux, Windows and macOS. The page is plain HTML and JavaScript with no build step; the service is TypeScript that Node runs directly.
 

@@ -17,7 +17,7 @@ const DETACH = '\x1d'; // Ctrl+]
 const NOT_RUNNING = 'AgentWatch is not running. Start it with: aw start';
 
 const USAGE = `Usage:
-  aw start [--phone [address]]             run AgentWatch; --phone lets paired phones connect
+  aw start [--phone [address]]             run AgentWatch; --phone lets paired phones connect (or turn it on from the page)
   aw app                                   open AgentWatch in its own window, starting it if needed
   aw app install | uninstall               add AgentWatch to your app menu (Linux)
   aw stop                                  stop AgentWatch and the agents it started

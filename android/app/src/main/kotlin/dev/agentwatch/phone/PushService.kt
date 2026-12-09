@@ -62,7 +62,7 @@ object Push {
 
     fun send(context: Context, pairing: Pairing, token: String): Boolean {
         val on = try {
-            val conn = Connection.open(pairing.url, pairing.fingerprint, "api/push")
+            val conn = Connection.open(pairing, "api/push")
             conn.requestMethod = "POST"
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")

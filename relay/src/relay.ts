@@ -1,4 +1,5 @@
-// AgentWatch's push relay, as a Cloudflare Worker. A computer running AgentWatch calls it when an
+// AgentWatch's relay, as a Cloudflare Worker. It does two things: tunnels (see tunnel.ts), and push.
+// For push: a computer running AgentWatch calls it when an
 // agent needs you, with the push ID of each paired phone; it wakes the phone through Firebase
 // Cloud Messaging.
 //
@@ -7,9 +8,20 @@
 // private network, what is going on. It stores nothing; for a few seconds it remembers which push
 // IDs it just woke, so it cannot be used to flood a phone.
 
+import { isRoom } from './tunnel.ts';
+
+export { TunnelRoom } from './tunnel.ts';
+
 export interface Env {
   /** The Firebase service account's JSON key, set with: wrangler secret put SERVICE_ACCOUNT */
   SERVICE_ACCOUNT: string;
+  /**
+   * Optional. When set, only computers that present it may open a tunnel or ask for a push, so
+   * strangers who find the relay's address cannot use it. Set with: wrangler secret put TEAM_CODE
+   */
+  TEAM_CODE?: string;
+  /** Tunnel rooms, one Durable Object per computer (see tunnel.ts). */
+  ROOMS?: { idFromName(name: string): unknown; get(id: unknown): { fetch(req: Request): Promise<Response> } };
 }
 
 interface ServiceAccount {
@@ -98,4 +110,40 @@ export async function handle(req: Request, env: Env, send: Fetch = fetch, now = 
   }
 }
 
-export default { fetch: (req: Request, env: Env) => handle(req, env) };
+/** Compares without stopping at the first difference, so timing gives nothing away. */
+async function sameCode(given: string, wanted: string): Promise<boolean> {
+  const hash = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  const [a, b] = await Promise.all([hash(given), hash(wanted)]);
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= a[i]! ^ b[i]!;
+  return difference === 0;
+}
+
+/** Whether this request carries the team code, when the relay has one. */
+export async function teamOk(env: Env, given: string | null): Promise<boolean> {
+  return !env.TEAM_CODE || (!!given && (await sameCode(given, env.TEAM_CODE)));
+}
+
+/**
+ * /team says whether a code is accepted; /tunnel/<room> goes to that room; everything else is a
+ * push. Computers need the team code, when there is one; phones reach a room by its name alone.
+ */
+export async function route(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const parts = url.pathname.split('/');
+  if (parts[1] === 'team') {
+    return (await teamOk(env, url.searchParams.get('code'))) ? new Response(null, { status: 204 }) : json(403, { error: 'wrong team code' });
+  }
+  if (parts[1] !== 'tunnel') {
+    if (!(await teamOk(env, req.headers.get('X-Team-Code')))) return json(403, { error: 'wrong team code' });
+    return handle(req, env);
+  }
+  if (!isRoom(parts[2] ?? '') || parts.length !== 3) return json(404, { error: 'no such room' });
+  if (url.searchParams.get('role') === 'computer' && !(await teamOk(env, url.searchParams.get('team')))) {
+    return json(403, { error: 'wrong team code' });
+  }
+  if (!env.ROOMS) return json(503, { error: 'this relay has no tunnel' });
+  return env.ROOMS.get(env.ROOMS.idFromName(parts[2]!)).fetch(req);
+}
+
+export default { fetch: route };

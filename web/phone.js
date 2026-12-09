@@ -31,8 +31,16 @@ export function setUpPhoneDialog(token, post) {
     const phone = await res.json();
     $('phone-off').hidden = !!phone.url;
     $('phone-on').hidden = !phone.url;
+    $('phone-enable').hidden = !phone.canEnable;
+    $('phone-team-label').hidden = !phone.canEnable;
+    $('phone-cli').hidden = !!phone.canEnable;
     if (!phone.url) return;
+    $('phone-disable').hidden = false;
     $('phone-fingerprint').textContent = phone.fingerprint;
+    // With the tunnel, the app reaches this computer from anywhere; the browser only on the same network.
+    const away = { refused: 'The relay needs a team code, and did not accept this one. Turn phone access off, then on again with the right code.', connected: 'Away from home: the app connects through the relay.', connecting: 'Away from home: connecting to the relay…', offline: 'Away from home: the relay cannot be reached right now, so phones work on the same network only.' };
+    $('phone-away').hidden = !phone.tunnel;
+    $('phone-away').textContent = away[phone.tunnel] ?? '';
     // A phone just paired: the code is used up.
     if (known !== undefined && phone.devices.length > known) $('phone-code').hidden = true;
     known = phone.devices.length;
@@ -68,6 +76,21 @@ export function setUpPhoneDialog(token, post) {
       error.textContent = err.message;
     }
   });
+  // Switching it takes effect at once, and is remembered for the next start.
+  for (const [id, path] of [['phone-enable', '/api/phone/enable'], ['phone-disable', '/api/phone/disable']]) {
+    $(id).addEventListener('click', async () => {
+      error.textContent = '';
+      $('phone-code').hidden = true;
+      try {
+        await post(path, path.endsWith('enable') ? { team: $('phone-team').value } : undefined);
+        $('phone-team').value = '';
+      } catch (err) {
+        error.textContent = err.message;
+      }
+      known = undefined;
+      void refresh();
+    });
+  }
   $('phone-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => clearInterval(timer));
 }

@@ -4,3 +4,13 @@ name = "agentwatch-push"
 main = "src/relay.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
+
+# Tunnel rooms, so a phone can reach its computer from anywhere (see src/tunnel.ts). SQLite-backed
+# Durable Objects are on the free plan.
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "TunnelRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TunnelRoom"]

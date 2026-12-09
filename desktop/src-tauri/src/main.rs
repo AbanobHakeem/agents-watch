@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, Url, WindowEvent};
@@ -100,27 +100,6 @@ fn urlencode(text: &str) -> String {
         .collect()
 }
 
-/// Phones may connect only after you turn it on, in the tray menu. The choice is kept here.
-fn phone_flag(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|dir| dir.join("allow-phones"))
-}
-
-fn phones_allowed(app: &AppHandle) -> bool {
-    phone_flag(app).map(|f| f.exists()).unwrap_or(false)
-}
-
-fn set_phones_allowed(app: &AppHandle, on: bool) {
-    let Some(flag) = phone_flag(app) else { return };
-    if on {
-        if let Some(dir) = flag.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&flag, b"");
-    } else {
-        let _ = std::fs::remove_file(&flag);
-    }
-}
-
 /// Ask the service for a new one-time link to the page, for example after the window was reloaded.
 fn request_window(service: &Shared) {
     if let Some(stdin) = service.lock().unwrap().stdin.as_mut() {
@@ -135,7 +114,6 @@ fn start_service(app: &AppHandle, service: Shared) {
     command
         .arg(&script)
         .arg("--desktop")
-        .args(if phones_allowed(app) { &["--phone"][..] } else { &[][..] })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -215,13 +193,6 @@ fn start_service(app: &AppHandle, service: Shared) {
                 "AgentWatch is already running",
                 "It was started somewhere else, for example from a terminal. Stop it there (or run: aw stop), then open the app again.",
                 "",
-            );
-        } else if detail.contains("Phone access could not start") {
-            show_error(
-                &app,
-                "Phone access could not start",
-                "Turn off \"Allow phones to connect\" in the tray menu, or fix the problem below and open the app again.",
-                &detail,
             );
         } else if !opened {
             show_error(&app, "AgentWatch could not start", "The service stopped while starting.", &detail);
@@ -306,11 +277,9 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let open = MenuItem::with_id(app, "open", "Open AgentWatch", true, None::<&str>)?;
-            let phones = CheckMenuItem::with_id(app, "phones", "Allow phones to connect", true, phones_allowed(&handle), None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AgentWatch", true, None::<&str>)?;
             let line = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&open, &phones, &line, &quit])?;
-            let for_menu = for_setup.clone();
+            let menu = Menu::with_items(app, &[&open, &line, &quit])?;
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("AgentWatch")
@@ -318,17 +287,6 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "open" => show_main(app),
-                    "phones" => {
-                        // Phone access is set when the service starts, so it restarts. Agents it
-                        // started in its own terminals stop with it; others keep running.
-                        set_phones_allowed(app, phones.is_checked().unwrap_or(false));
-                        show_main(app);
-                        let (app, service) = (app.clone(), for_menu.clone());
-                        thread::spawn(move || {
-                            stop_service(&service);
-                            start_service(&app, service);
-                        });
-                    }
                     "quit" => app.exit(0),
                     _ => {}
                 })

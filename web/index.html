@@ -120,22 +120,29 @@
 
   <dialog id="phone-dialog">
     <h2>Phone</h2>
-    <p id="phone-off" hidden>
-      Phone access is off. Stop AgentWatch and start it with <code>aw start --phone</code>
-      (or <code>npm start -- --phone</code>).
-    </p>
+    <div id="phone-off" hidden>
+      <p>Phone access is off. Turn it on to watch and answer your agents from your phone, at home or away.</p>
+      <label id="phone-team-label" class="sub" hidden>Team code, if your team has one
+        <input id="phone-team" type="password" autocomplete="off" spellcheck="false" maxlength="200">
+      </label>
+      <button id="phone-enable" type="button" hidden>Turn on phone access</button>
+      <p id="phone-cli" hidden>Stop AgentWatch and start it with <code>aw start --phone</code>
+        (or <code>npm start -- --phone</code>).</p>
+    </div>
     <div id="phone-on" hidden>
       <p>A paired phone can watch your agents, answer their requests, message and stop them.</p>
       <button id="phone-pair" type="button">Pair a phone</button>
       <div id="phone-code" hidden>
-        <p>Scan this with the phone’s camera, on the same network. It works once, for 5 minutes.</p>
+        <p>Scan this with the AgentWatch app, or the phone’s camera on the same network. It works once, for 5 minutes.</p>
         <svg id="phone-qr" role="img" aria-label="Pairing code"></svg>
         <p class="sub">The phone will warn that it does not know this computer’s certificate. Continue only if
           the SHA-256 fingerprint it shows is this one:</p>
         <p id="phone-fingerprint" class="sub fingerprint"></p>
       </div>
+      <p id="phone-away" class="sub" hidden></p>
       <h3>Paired phones</h3>
       <ul id="phone-devices"></ul>
+      <button id="phone-disable" type="button" hidden>Turn off phone access</button>
     </div>
     <p id="phone-error" class="error" role="alert"></p>
     <div class="actions"><button type="button" id="phone-close">Close</button></div>

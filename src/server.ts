@@ -93,7 +93,15 @@ export interface PhoneOptions {
   port: number;
   certificate: Certificate;
   devices: Devices;
+  /** The tunnel through the relay, so the phone app reaches this computer from anywhere. */
+  tunnel?: { room: string; relay: string; state: () => string };
 }
+
+/**
+ * The phone app shows the page from a proxy on the phone itself, which reaches this computer
+ * directly or through the relay. Only the phone listener accepts it, and only with a paired token.
+ */
+const PHONE_APP_HOST = /^127\.0\.0\.1:\d{1,5}$/;
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -111,6 +119,15 @@ export interface ServerOptions {
   port?: number;
   token?: string;
   adminToken?: string;
+  /** Turns phone access on and off while running. Without it, only `phone` above decides. */
+  phoneControl?: {
+    /** Makes the options to listen with, and remembers that it is on. `team` is the relay's team code, when given. */
+    enable(team?: string): Promise<PhoneOptions>;
+    /** Forgets that it is on, and stops what enable started. */
+    disable(): Promise<void>;
+    /** Stops what enable started, but stays remembered as on: for when listening failed at start. */
+    suspend(): void;
+  };
   /** Without it the service only watches. */
   terminals?: Terminals;
   approvals?: Approvals;
@@ -197,7 +214,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const adminToken = opts.adminToken ?? crypto.randomBytes(32).toString('hex');
   const { store, terminals } = opts;
   let allowedHosts = new Set<string>();
-  const { phone } = opts;
+  let phone = opts.phone;
+  let phoneServer: https.Server | undefined;
   let phoneHost = '';
   const attached = new WeakSet<Terminal>();
   const approvals = opts.approvals ?? new Approvals();
@@ -227,10 +245,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     try {
       // Host check stops DNS-rebinding pages from reaching us under another name.
       const host = req.headers.host;
-      if (!host || !(fromPhone ? host === phoneHost : allowedHosts.has(host))) return send(res, 421, { error: 'bad host' });
+      const phoneHostOk = (h: string) => h === phoneHost || PHONE_APP_HOST.test(h);
+      if (!host || !(fromPhone ? phoneHostOk(host) : allowedHosts.has(host))) return send(res, 421, { error: 'bad host' });
       const origin = req.headers.origin;
       if (origin) {
-        const ours = fromPhone ? origin === `https://${phoneHost}` : allowedHosts.has(origin.replace(/^http:\/\//, ''));
+        const ours = fromPhone
+          ? origin.startsWith('https://') && phoneHostOk(origin.slice(8))
+          : allowedHosts.has(origin.replace(/^http:\/\//, ''));
         if (!ours) return send(res, 403, { error: 'bad origin' });
       }
       if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
@@ -295,7 +316,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (url.pathname === '/api/phone') {
         // Pairing and removing devices is for the person at the page, not for the token on disk.
         if (admin) return send(res, 403, { error: 'open the AgentWatch page' });
-        return send(res, 200, phone ? { url: `https://${phoneHost}/`, fingerprint: phone.certificate.fingerprint, devices: phone.devices.list() } : {});
+        return send(
+          res,
+          200,
+          phone
+            ? { url: `https://${phoneHost}/`, fingerprint: phone.certificate.fingerprint, devices: phone.devices.list(), tunnel: phone.tunnel?.state() }
+            : { canEnable: !!opts.phoneControl },
+        );
       }
 
       if (url.pathname === '/api/terminals') return send(res, 200, (terminals?.list() ?? []).map(describe));
@@ -377,7 +404,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
 
   const server = http.createServer(handler(false));
-  const phoneServer = phone && https.createServer({ key: phone.certificate.key, cert: phone.certificate.cert }, handler(true));
+
+  async function startPhone(options: PhoneOptions) {
+    const listener = https.createServer({ key: options.certificate.key, cert: options.certificate.cert }, handler(true));
+    await new Promise<void>((resolve, reject) => {
+      listener.once('error', reject);
+      listener.listen(options.port, options.host, resolve);
+    });
+    phone = options;
+    phoneServer = listener;
+    phoneHost = `${options.host}:${(listener.address() as AddressInfo).port}`;
+  }
+
+  async function stopPhone() {
+    const listener = phoneServer;
+    phone = undefined;
+    phoneServer = undefined;
+    phoneHost = '';
+    if (!listener) return;
+    listener.closeAllConnections();
+    await new Promise((resolve) => listener.close(resolve));
+  }
 
   async function pair(req: http.IncomingMessage, res: http.ServerResponse) {
     const body = parseObject(await readText(req, 1024));
@@ -449,6 +496,25 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return send(res, 200, {});
     }
 
+    if (pathname === '/api/phone/enable' || pathname === '/api/phone/disable') {
+      if (admin) return send(res, 403, { error: 'open the AgentWatch page' });
+      const control = opts.phoneControl;
+      if (!control) return send(res, 409, { error: 'phone access is set when AgentWatch starts: use aw start --phone' });
+      if (pathname === '/api/phone/disable') {
+        await stopPhone();
+        await control.disable();
+      } else if (!phone) {
+        try {
+          const team = typeof body.team === 'string' && body.team.length <= 200 ? body.team : undefined;
+          await startPhone(await control.enable(team));
+        } catch (err) {
+          await control.disable().catch(() => undefined);
+          return send(res, 409, { error: `phone access could not start: ${(err as Error).message}` });
+        }
+      }
+      return send(res, 200, {});
+    }
+
     if (pathname === '/api/phone/pair' || pathname === '/api/phone/revoke') {
       if (admin) return send(res, 403, { error: 'open the AgentWatch page' });
       if (!phone) return send(res, 409, { error: 'phone access is off. Start AgentWatch with: aw start --phone' });
@@ -458,7 +524,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       const { code, expiresAt } = phone.devices.startPairing();
       // The fingerprint lets the phone app trust exactly this certificate; the page ignores it.
-      const link = `https://${phoneHost}/#pair=${code}&fp=${encodeURIComponent(phone.certificate.fingerprint)}`;
+      // The room lets the app reach this computer through the relay when not on the same network.
+      const away = phone.tunnel ? `&room=${phone.tunnel.room}&relay=${encodeURIComponent(phone.tunnel.relay)}` : '';
+      const link = `https://${phoneHost}/#pair=${code}&fp=${encodeURIComponent(phone.certificate.fingerprint)}${away}`;
       const qr = qrcode(0, 'M');
       qr.addData(link);
       qr.make();
@@ -942,26 +1010,29 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const { port } = server.address() as AddressInfo;
   allowedHosts = new Set([`${host}:${port}`, `localhost:${port}`]);
 
-  if (phone) {
-    await new Promise<void>((resolve, reject) => {
-      phoneServer!.once('error', reject);
-      phoneServer!.listen(phone.port, phone.host, resolve);
-    });
-    phoneHost = `${phone.host}:${(phoneServer!.address() as AddressInfo).port}`;
+  if (opts.phone) {
+    try {
+      await startPhone(opts.phone);
+    } catch (err) {
+      // Left on from last time, but the port is taken now: run without it rather than not at all.
+      if (!opts.phoneControl) throw err;
+      console.error(`Phone access is on but could not listen: ${(err as Error).message}`);
+      opts.phoneControl.suspend();
+    }
   }
 
   return {
     url: `http://${host}:${port}/`,
     token,
     adminToken,
-    phoneUrl: phone && `https://${phoneHost}/`,
+    get phoneUrl() {
+      return phone && `https://${phoneHost}/`;
+    },
     windowLink,
     close: async () => {
-      for (const s of [server, phoneServer]) {
-        if (!s) continue;
-        s.closeAllConnections();
-        await new Promise((resolve) => s.close(resolve));
-      }
+      await stopPhone();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
     },
   };
 }

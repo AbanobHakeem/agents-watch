@@ -28,14 +28,15 @@ function load(keyFile: string, certFile: string, address: string): Certificate |
     const key = fs.readFileSync(keyFile, 'utf8');
     const cert = fs.readFileSync(certFile, 'utf8');
     const parsed = new X509Certificate(cert);
-    if (!parsed.checkIP(address) || Date.parse(parsed.validTo) - Date.now() < RENEW_BEFORE_MS) return undefined;
+    // Kept while this computer moves between networks: a new certificate would mean pairing again.
+    if (!(parsed.checkIP(address) || parsed.checkIP('127.0.0.1')) || Date.parse(parsed.validTo) - Date.now() < RENEW_BEFORE_MS) return undefined;
     return { key, cert, fingerprint: parsed.fingerprint256 };
   } catch {
     return undefined;
   }
 }
 
-/** The saved certificate for this address, or a new one. */
+/** The saved certificate for this address (or for 127.0.0.1, which every one made now covers), or a new one. */
 export function certificateFor(address: string, dir: string): Certificate {
   const keyFile = path.join(dir, 'phone-key.pem');
   const certFile = path.join(dir, 'phone-cert.pem');
@@ -47,7 +48,7 @@ export function certificateFor(address: string, dir: string): Certificate {
   fs.rmSync(keyFile, { force: true });
   fs.writeFileSync(keyFile, '', { mode: 0o600 });
   const args = ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', String(DAYS), '-subj', '/CN=AgentWatch'];
-  args.push('-addext', `subjectAltName=IP:${address}`, '-addext', 'extendedKeyUsage=serverAuth');
+  args.push('-addext', `subjectAltName=IP:${address}${address === '127.0.0.1' ? '' : ',IP:127.0.0.1'}`, '-addext', 'extendedKeyUsage=serverAuth');
   args.push('-keyout', keyFile, '-out', certFile);
 
   let failure = 'openssl is not installed';

@@ -51,4 +51,6 @@ dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // Push: wakes the app when an agent needs you, even while the phone sleeps.
     implementation("com.google.firebase:firebase-messaging:25.0.1")
+    // The WebSocket to the relay, so the phone reaches your computer away from its network.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

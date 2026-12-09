@@ -114,7 +114,7 @@ class MainActivity : Activity() {
         setContentView(screen {
             addView(ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(72), dp(72)).apply { bottomMargin = dp(20) })
             addView(text("Connect to your computer", 26f, bold = true))
-            addView(text("AgentWatch runs on your computer. This app shows its agents, tells you when one needs you, and lets you answer.", 16f))
+            addView(text("AgentWatch runs on your computer. This app shows its agents, tells you when one needs you, and lets you answer, at home or away.", 16f))
             addView(text("On your computer, start AgentWatch with --phone, open its page, press Phone, then Pair a phone. Then scan the code it shows.", 16f))
             scan = Button(context).apply {
                 text = "Scan the code"
@@ -187,7 +187,7 @@ class MainActivity : Activity() {
 
             // Links to anywhere else open in the browser, never inside the app.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (request.url.host == pairing.host) return false
+                if (request.url.host == "127.0.0.1") return false
                 startActivity(Intent(Intent.ACTION_VIEW, request.url))
                 return true
             }
@@ -196,15 +196,23 @@ class MainActivity : Activity() {
                 if (request.isForMainFrame) {
                     showProblem(
                         "Can't reach your computer",
-                        "Check that this phone is on the same network as your computer (${pairing.host}), and that AgentWatch is running with --phone.",
+                        if (pairing.room != null) {
+                            "Check that your computer is on and online, and that AgentWatch is running with --phone."
+                        } else {
+                            "Check that this phone is on the same network as your computer (${pairing.host}), and that AgentWatch is running with --phone. To reach it from anywhere, update AgentWatch on your computer and pair again."
+                        },
                     )
                 }
             }
         }
         view.fitsSystemWindows = true
         setContentView(view)
-        // The fragment hands the page this phone's token; it never leaves the phone.
-        view.loadUrl(pairing.url + "#device=" + Uri.encode(pairing.token))
+        // The page comes through the proxy on this phone, which reaches the computer directly or
+        // through the relay. The fragment hands the page this phone's token; it never leaves the phone.
+        thread {
+            val url = PhoneProxy.url(pairing)
+            runOnUiThread { if (web === view) view.loadUrl(url + "#device=" + Uri.encode(pairing.token)) }
+        }
         startWatching()
     }
 

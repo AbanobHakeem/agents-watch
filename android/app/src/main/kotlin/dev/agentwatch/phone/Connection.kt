@@ -23,7 +23,15 @@ import javax.net.ssl.X509TrustManager
  * authority vouches for it: instead the app trusts exactly the certificate whose fingerprint
  * came with the pairing code, and nothing else.
  */
-data class Pairing(val url: String, val fingerprint: String, val token: String) {
+data class Pairing(
+    val url: String,
+    val fingerprint: String,
+    val token: String,
+    /** The computer's room on the relay, to reach it away from its network. Null for older computers. */
+    val room: String? = null,
+    /** The relay's host name. */
+    val relay: String? = null,
+) {
     val host: String get() = Uri.parse(url).host.orEmpty()
 }
 
@@ -31,13 +39,15 @@ class PairingProblem(message: String) : Exception(message)
 
 object Connection {
     private const val PREFS = "pairing"
+    private val ROOM = Regex("^[0-9a-f]{32}$")
+    private val RELAY = Regex("^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$")
 
     fun load(context: Context): Pairing? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val url = prefs.getString("url", null) ?: return null
         val fingerprint = prefs.getString("fingerprint", null) ?: return null
         val token = prefs.getString("token", null) ?: return null
-        return Pairing(url, fingerprint, token)
+        return Pairing(url, fingerprint, token, prefs.getString("room", null), prefs.getString("relay", null))
     }
 
     fun save(context: Context, pairing: Pairing) {
@@ -45,6 +55,8 @@ object Connection {
             .putString("url", pairing.url)
             .putString("fingerprint", pairing.fingerprint)
             .putString("token", pairing.token)
+            .putString("room", pairing.room)
+            .putString("relay", pairing.relay)
             .apply()
     }
 
@@ -56,7 +68,14 @@ object Connection {
     fun fingerprint(cert: X509Certificate): String =
         MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString(":") { "%02X".format(it) }
 
-    fun open(url: String, fingerprint: String, path: String): HttpsURLConnection {
+    /** A request to the paired computer, through the proxy: directly or through the relay. */
+    fun open(pairing: Pairing, path: String): HttpsURLConnection =
+        pinned(PhoneProxy.url(pairing) + path, pairing.fingerprint)
+
+    /** A request straight to the computer's own address, for checking whether it is on this network. */
+    fun openDirect(url: String, fingerprint: String): HttpsURLConnection = pinned(url, fingerprint)
+
+    private fun pinned(url: String, fingerprint: String): HttpsURLConnection {
         val trust = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
                 throw CertificateException("no client certificates")
@@ -71,7 +90,7 @@ object Connection {
         }
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         val host = Uri.parse(url).host
-        return (URL(url + path).openConnection() as HttpsURLConnection).apply {
+        return (URL(url).openConnection() as HttpsURLConnection).apply {
             sslSocketFactory = tls.socketFactory
             // The certificate is pinned, so the name only has to be the address we paired with.
             hostnameVerifier = HostnameVerifier { name, _ -> name == host }
@@ -82,7 +101,8 @@ object Connection {
 
     /**
      * Swaps the code from the QR for this phone's own token. The link looks like
-     * https://192.168.1.20:7319/#pair=CODE&fp=AB:CD:…
+     * https://192.168.1.20:7319/#pair=CODE&fp=AB:CD:…&room=…&relay=…
+     * The room and relay are there when the computer can be reached through the relay.
      */
     fun pair(link: String): Pairing {
         val uri = Uri.parse(link.trim())
@@ -95,16 +115,18 @@ object Connection {
         val fingerprint = params.getQueryParameter("fp")
             ?: throw PairingProblem("This code comes from an older AgentWatch. Update AgentWatch on your computer, then make a new code.")
         val url = "https://${uri.encodedAuthority}/"
+        val room = params.getQueryParameter("room")?.takeIf { ROOM.matches(it) }
+        val relay = params.getQueryParameter("relay")?.takeIf { RELAY.matches(it) }
 
         try {
-            val conn = open(url, fingerprint, "api/pair")
+            val conn = open(Pairing(url, fingerprint, "", room, relay), "api/pair")
             conn.requestMethod = "POST"
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             val name = listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL).distinct().joinToString(" ")
             conn.outputStream.use { it.write(JSONObject().put("code", code).put("name", name).toString().toByteArray()) }
             return when (conn.responseCode) {
-                201 -> Pairing(url, fingerprint, JSONObject(conn.inputStream.bufferedReader().readText()).getString("token"))
+                201 -> Pairing(url, fingerprint, JSONObject(conn.inputStream.bufferedReader().readText()).getString("token"), room, relay)
                 401 -> throw PairingProblem("That code is wrong, used or too old. Make a new one on your computer.")
                 else -> throw PairingProblem("Your computer refused to pair (${conn.responseCode}). Make a new code and try again.")
             }
@@ -117,14 +139,14 @@ object Connection {
 
     fun explain(e: Exception): String = when (e) {
         is SSLException -> "Your computer's certificate does not match the code. Make a new code on your computer and scan it again."
-        is ConnectException, is SocketTimeoutException, is UnknownHostException ->
-            "Could not reach your computer. Check that this phone is on the same network, and that AgentWatch was started with --phone."
+        is ConnectException, is SocketTimeoutException, is UnknownHostException, is java.io.IOException ->
+            "Could not reach your computer. Check that it is on and online, and that AgentWatch was started with --phone."
         else -> "Could not connect: ${e.message ?: e.javaClass.simpleName}"
     }
 
     /** How many agents need you: (needs you, waiting for your turn). Null after the computer removed this phone. */
     fun attention(pairing: Pairing): Pair<Int, Int>? {
-        val conn = open(pairing.url, pairing.fingerprint, "api/attention")
+        val conn = open(pairing, "api/attention")
         conn.setRequestProperty("Authorization", "Bearer ${pairing.token}")
         if (conn.responseCode == HttpURLConnection.HTTP_UNAUTHORIZED) return null
         if (conn.responseCode != 200) throw IllegalStateException("status ${conn.responseCode}")
