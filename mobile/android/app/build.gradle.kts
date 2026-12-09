@@ -4,6 +4,10 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Release builds are signed with your key when AW_KEYSTORE is set (GitHub Actions takes it from the
+// repository's secrets); otherwise with the debug key, which is fine for trying it out.
+val keystore = System.getenv("AW_KEYSTORE")
+
 android {
     namespace = "dev.agentwatch.agentwatch_phone"
     compileSdk = flutter.compileSdkVersion
@@ -25,15 +29,25 @@ android {
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
         // flag during build.
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        // Release builds take these from the version tag; each code must be higher than the last.
+        versionCode = System.getenv("AW_VERSION_CODE")?.toInt() ?: flutter.versionCode
+        versionName = System.getenv("AW_VERSION") ?: flutter.versionName
+    }
+
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("AW_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("AW_KEY_ALIAS")
+                keyPassword = System.getenv("AW_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 }

@@ -8,7 +8,7 @@ computer, at home or away, with nothing else to install and nothing to pay.
 Already working:
 
 - Pairing by QR code, with the computer's certificate fingerprint in the code.
-- The Android app shows the computer's own page, so it is always the same version as the computer.
+- The phone app shows the computer's own page, so it is always the same version as the computer.
 - Push through the relay and Firebase Cloud Messaging wakes the phone when an agent needs you.
 
 What is missing is reach. The phone connects straight to the computer, so it works only on the same
@@ -76,9 +76,8 @@ app builds; it has not been tried on a phone away from home yet, since the relay
 
 ## The Flutter app (`mobile/`)
 
-The phone app is being rewritten in Flutter so one code base can later run on iPhone, Mac and the
-web. It speaks the same protocol as the Kotlin app in `android/` (same pairing link, same relay
-frames), so nothing changes on the computer or the relay.
+The phone app is written in Flutter so one code base can later run on iPhone, Mac and the web. It
+replaced the first Kotlin app (removed; it is in git history) and speaks the same protocol.
 
 Done: an animated pairing flow built around the robot (scan or paste, then three steps that tick
 off: finding the computer, checking its certificate, pairing), the computer's page in a WebView
@@ -86,8 +85,7 @@ through the local proxy, direct on the same network and through the relay otherw
 the pairing link and the relay frames. `lib/preview.dart` shows every screen in a browser.
 
 Not yet: push notifications (Firebase) and the background check for phones without push. The web
-build only shows how the screens look: a browser cannot open the sockets the proxy needs. The
-Kotlin app goes once the Flutter one is confirmed on a phone.
+build only shows how the screens look: a browser cannot open the sockets the proxy needs.
 
 ## A team on one relay
 

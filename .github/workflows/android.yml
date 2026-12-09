@@ -1,6 +1,6 @@
 name: Android app
 
-# Builds the Android app. A version tag (v0.1.1) adds the APK to that release.
+# Builds the phone app (Flutter) for Android. A version tag (v0.1.1) adds the APK to that release.
 on:
   push:
     tags: ['v*']
@@ -18,7 +18,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
       # The same key must sign every release, or phones refuse to install the update.
       - name: Signing key
         env:
@@ -29,8 +32,14 @@ jobs:
             exit 1
           fi
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+      - name: Test
+        working-directory: mobile
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
       - name: Build
-        working-directory: android
+        working-directory: mobile
         env:
           AW_KEYSTORE: ${{ runner.temp }}/release.jks
           AW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -40,16 +49,16 @@ jobs:
           AW_VERSION_CODE: ${{ github.run_number }}
         run: |
           export AW_VERSION="${AW_VERSION#v}"
-          ./gradlew assembleRelease --console=plain
-          mv app/build/outputs/apk/release/app-release.apk "AgentWatch_${AW_VERSION}_android.apk"
+          flutter build apk --release
+          mv build/app/outputs/flutter-apk/app-release.apk "AgentWatch_${AW_VERSION}_android.apk"
       - run: rm -f "$RUNNER_TEMP/release.jks"
         if: always()
       - uses: actions/upload-artifact@v4
         with:
           name: AgentWatch-Android
-          path: android/AgentWatch_*_android.apk
+          path: mobile/AgentWatch_*_android.apk
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
-          files: android/AgentWatch_*_android.apk
+          files: mobile/AgentWatch_*_android.apk
           name: AgentWatch ${{ github.ref_name }}

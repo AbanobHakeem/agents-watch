@@ -396,7 +396,7 @@ npm run dev        # restarts on changes
 npm run desktop    # the desktop app (needs Rust and, on Linux, the WebKitGTK libraries)
 ```
 
-The desktop app is a [Tauri](https://tauri.app) window in `desktop/` that starts the service itself. The Android app in `android/` is a small Kotlin app (`cd android && ./gradlew assembleDebug`). Pushing a `v*` tag builds the installers for every system and the Android app, and publishes them as a release.
+The desktop app is a [Tauri](https://tauri.app) window in `desktop/` that starts the service itself. The phone app in `mobile/` is a Flutter app (`cd mobile && flutter build apk`). Pushing a `v*` tag builds the installers for every system and the Android app, and publishes them as a release.
 
 The relay in `relay/` is a Cloudflare Worker, on the free plan. It wakes phones through Firebase Cloud Messaging, and tunnels the app's connection to your computer through a Durable Object when the phone is away from home: `cd relay && npx wrangler deploy`, then give it a Firebase service account key with `npx wrangler secret put SERVICE_ACCOUNT < key.json`. To use your own, set `AW_PUSH_URL` to its address. `npx wrangler dev` runs it locally. To keep strangers off a relay you share with a team, give it a team code with `npx wrangler secret put TEAM_CODE`; each person then types the same code once in the Phone dialog (or sets `AW_TEAM_CODE`). Without one, anyone who knows the relay's address can use it. See [docs/MOBILE_PLAN.md](docs/MOBILE_PLAN.md).
 
