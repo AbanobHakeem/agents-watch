@@ -6,7 +6,7 @@
 import type { Devices } from '../core/devices.ts';
 
 /** AgentWatch's relay. Set AW_PUSH_URL to use your own, or AW_PUSH=off for none. */
-export const DEFAULT_RELAY = '';
+export const DEFAULT_RELAY = 'https://agentwatch-push.abanobmagdyhakeem.workers.dev/';
 
 export function pushRelay(env = process.env): string | undefined {
   if (env.AW_PUSH === 'off') return undefined;
